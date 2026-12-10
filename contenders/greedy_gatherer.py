@@ -1,0 +1,84 @@
+"""Baseline contender: walk to the nearest visible resource and gather it."""
+
+from __future__ import annotations
+
+DIRECTIONS = {
+    "N": (0, -1),
+    "S": (0, 1),
+    "E": (1, 0),
+    "W": (-1, 0),
+}
+
+
+def _blocked(obs: dict, x: int, y: int) -> bool:
+    grid = obs["grid"]
+    gx = x - grid["x0"]
+    gy = y - grid["y0"]
+    if not (0 <= gy < len(grid["rows"]) and 0 <= gx < len(grid["rows"][gy])):
+        return True
+    if grid["rows"][gy][gx] == "#":
+        return True
+    for agent in obs["agents"]:
+        if agent["x"] == x and agent["y"] == y:
+            return True
+    return False
+
+
+def _step_toward(obs: dict, target: dict) -> dict:
+    me = obs["self"]
+    dx = target["x"] - me["x"]
+    dy = target["y"] - me["y"]
+
+    horizontal = "E" if dx > 0 else "W" if dx < 0 else None
+    vertical = "S" if dy > 0 else "N" if dy < 0 else None
+    if abs(dx) >= abs(dy):
+        order = [horizontal, vertical]
+    else:
+        order = [vertical, horizontal]
+
+    for direction in order:
+        if direction is None:
+            continue
+        step_x, step_y = DIRECTIONS[direction]
+        if not _blocked(obs, me["x"] + step_x, me["y"] + step_y):
+            return {"type": "move", "dir": direction}
+
+    # Sidestep when the preferred axis is blocked.
+    for direction, (step_x, step_y) in DIRECTIONS.items():
+        if not _blocked(obs, me["x"] + step_x, me["y"] + step_y):
+            return {"type": "move", "dir": direction}
+    return {"type": "wait"}
+
+
+def _explore(obs: dict, meta: dict) -> dict:
+    me = obs["self"]
+    directions = ("N", "E", "S", "W")
+    start = meta["tick"] % len(directions)
+    for offset in range(len(directions)):
+        direction = directions[(start + offset) % len(directions)]
+        dx, dy = DIRECTIONS[direction]
+        if not _blocked(obs, me["x"] + dx, me["y"] + dy):
+            return {"type": "move", "dir": direction}
+    return {"type": "wait"}
+
+
+def decide(obs: dict, meta: dict) -> dict:
+    me = obs["self"]
+    resources = obs["resources"]
+
+    for resource in resources:
+        distance = abs(resource["x"] - me["x"]) + abs(resource["y"] - me["y"])
+        if distance <= 1:
+            return {"type": "gather"}
+
+    if resources:
+        target = min(
+            resources,
+            key=lambda resource: (
+                abs(resource["x"] - me["x"]) + abs(resource["y"] - me["y"]),
+                -resource["amount"],
+            ),
+        )
+        return _step_toward(obs, target)
+
+    return _explore(obs, meta)

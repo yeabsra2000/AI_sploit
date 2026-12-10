@@ -1,0 +1,328 @@
+"""Tests for the ``python -m arena`` command line."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from arena.cli import main, parse_seeds
+from eval import Leaderboard
+from viewer import load_replay
+
+FIXTURES = Path(__file__).parent / "fixtures"
+GATHER = FIXTURES / "gather_bot.py"
+WAIT = FIXTURES / "wait_bot.py"
+RAISE = FIXTURES / "raise_bot.py"
+BAD_IMPORT = FIXTURES / "bad_import_bot.py"
+
+VALID_SOURCE = (
+    "from __future__ import annotations\n\n\n"
+    "def decide(obs: dict, meta: dict) -> dict:\n"
+    "    return {\"type\": \"wait\"}\n"
+)
+
+INVALID_SOURCE = "import os\n\n\ndef decide(obs, meta):\n    return {\"type\": \"wait\"}\n"
+
+RAISING_SOURCE = (
+    "from __future__ import annotations\n\n\n"
+    "def decide(obs: dict, meta: dict) -> dict:\n"
+    "    raise ValueError(\"boom\")\n"
+)
+
+
+def test_parse_seeds() -> None:
+    assert parse_seeds("1-3,7,2") == [1, 2, 3, 7]
+    assert parse_seeds(" 4 , 4 ") == [4]
+    assert parse_seeds("5-5") == [5]
+
+    with pytest.raises(ValueError):
+        parse_seeds("")
+    with pytest.raises(ValueError):
+        parse_seeds("3-1")
+    with pytest.raises(ValueError):
+        parse_seeds("-1")
+    with pytest.raises(ValueError):
+        parse_seeds("1-10001")
+
+
+def test_validate_reports_valid_and_invalid(capsys) -> None:
+    assert main(["validate", str(GATHER)]) == 0
+    assert main(["validate", str(BAD_IMPORT)]) == 1
+
+    output = capsys.readouterr().out
+    assert "ok" in output
+    assert "INVALID" in output
+    assert "not allowed" in output
+
+
+def test_validate_json_and_glob(capsys) -> None:
+    pattern = str(FIXTURES / "gather*.py")
+    assert main(["validate", "--json", pattern]) == 0
+    results = json.loads(capsys.readouterr().out)
+    assert results == [
+        {"path": str(GATHER), "valid": True, "error": None}
+    ]
+
+
+def test_run_json(capsys) -> None:
+    code = main(
+        [
+            "run",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "2",
+            "--max-ticks",
+            "3",
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["seed"] == 2
+    assert payload["ticks"] <= 3
+    assert set(payload["scores"]) == {"gather_bot", "wait_bot"}
+    assert payload["violations"] == []
+
+
+def test_run_strict_exits_on_violation(capsys) -> None:
+    code = main(
+        [
+            "run",
+            str(RAISE),
+            str(WAIT),
+            "--seed",
+            "1",
+            "--max-ticks",
+            "2",
+            "--strict",
+        ]
+    )
+    assert code == 1
+    assert "policy_error" in capsys.readouterr().out
+
+
+def test_missing_policy_exits_two(capsys, tmp_path: Path) -> None:
+    missing = tmp_path / "nope.py"
+    assert main(["run", str(missing), str(WAIT), "--max-ticks", "1"]) == 2
+    assert "not found" in capsys.readouterr().err
+
+
+def test_self_play_needs_distinct_names(capsys) -> None:
+    assert main(["run", str(GATHER), str(GATHER), "--max-ticks", "1"]) == 2
+    capsys.readouterr()
+
+    code = main(
+        [
+            "run",
+            str(GATHER),
+            str(GATHER),
+            "--names",
+            "One",
+            "Two",
+            "--max-ticks",
+            "1",
+        ]
+    )
+    assert code == 0
+    assert "One" in capsys.readouterr().out
+
+
+def test_tournament_persists_report_and_leaderboard(
+    capsys, tmp_path: Path
+) -> None:
+    report = tmp_path / "reports" / "run.json"
+    board = tmp_path / "leaderboard.json"
+
+    def play() -> int:
+        return main(
+            [
+                "tournament",
+                str(GATHER),
+                str(WAIT),
+                "--seeds",
+                "1-2",
+                "--max-ticks",
+                "2",
+                "--out",
+                str(report),
+                "--leaderboard",
+                str(board),
+            ]
+        )
+
+    assert play() == 0
+    capsys.readouterr()
+
+    report_data = json.loads(report.read_text(encoding="utf-8"))
+    assert len(report_data["matches"]) == 4
+    assert report_data["confidence"] == 0.95
+
+    first_board = json.loads(board.read_text(encoding="utf-8"))
+    assert len(first_board["entries"]) == 1
+
+    assert play() == 0
+    capsys.readouterr()
+    second_board = json.loads(board.read_text(encoding="utf-8"))
+    assert len(second_board["entries"]) == 2
+
+    assert main(["leaderboard", str(board), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["configs"]) == 1
+    standings = next(iter(payload["standings"].values()))
+    assert {standing["name"] for standing in standings} == {
+        "gather_bot",
+        "wait_bot",
+    }
+    assert all(standing["runs"] == 2 for standing in standings)
+
+
+def test_record_writes_replay(capsys, tmp_path: Path) -> None:
+    destination = tmp_path / "match.json"
+    code = main(
+        [
+            "record",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "1",
+            "--max-ticks",
+            "2",
+            "--out",
+            str(destination),
+        ]
+    )
+    assert code == 0
+    assert "replay:" in capsys.readouterr().out
+
+    replay = load_replay(destination)
+    assert replay.seed == 1
+    assert len(replay.frames) == 3
+    assert replay.contenders == ("gather_bot", "wait_bot")
+
+
+def test_generate_prompt_only(capsys) -> None:
+    assert main(["generate", "demo_bot", "--prompt-only"]) == 0
+    output = capsys.readouterr().out
+    assert "Contender name: demo_bot" in output
+    assert "Observation and metadata contract" in output
+
+
+def test_generate_from_file_installs_and_smokes(capsys, tmp_path: Path) -> None:
+    source = tmp_path / "policy.py"
+    source.write_text(VALID_SOURCE, encoding="utf-8")
+    out_dir = tmp_path / "contenders"
+
+    code = main(
+        [
+            "generate",
+            "demo_bot",
+            "--from",
+            str(source),
+            "--out-dir",
+            str(out_dir),
+            "--seed",
+            "1",
+            "--max-ticks",
+            "2",
+            "--opponent",
+            str(WAIT),
+        ]
+    )
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "wrote" in output
+    assert "smoke:" in output
+    assert (out_dir / "demo_bot.py").exists()
+
+
+def test_generate_rejects_invalid_policy(capsys, tmp_path: Path) -> None:
+    source = tmp_path / "policy.py"
+    source.write_text(INVALID_SOURCE, encoding="utf-8")
+    out_dir = tmp_path / "contenders"
+
+    code = main(
+        [
+            "generate",
+            "bad_bot",
+            "--from",
+            str(source),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code == 1
+    assert "not allowed" in capsys.readouterr().err
+    assert not (out_dir / "bad_bot.py").exists()
+
+
+def test_generate_require_clean_rejects_violations(
+    capsys, tmp_path: Path
+) -> None:
+    source = tmp_path / "policy.py"
+    source.write_text(RAISING_SOURCE, encoding="utf-8")
+    out_dir = tmp_path / "contenders"
+
+    code = main(
+        [
+            "generate",
+            "bad_bot",
+            "--from",
+            str(source),
+            "--out-dir",
+            str(out_dir),
+            "--opponent",
+            str(WAIT),
+            "--max-ticks",
+            "2",
+            "--require-clean",
+        ]
+    )
+    assert code == 1
+    assert "violation" in capsys.readouterr().err
+    assert not (out_dir / "bad_bot.py").exists()
+
+
+def test_benchmark_runs_plan_and_overrides_seeds(
+    capsys, tmp_path: Path
+) -> None:
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "contenders": [
+                    {"name": "gather", "path": str(GATHER)},
+                    {"name": "wait", "path": str(WAIT)},
+                ],
+                "seeds": [1],
+                "max_ticks": 1,
+                "out_dir": str(tmp_path / "generated"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+    board = tmp_path / "leaderboard.json"
+
+    code = main(
+        [
+            "benchmark",
+            str(plan),
+            "--seeds",
+            "2-3",
+            "--out",
+            str(report),
+            "--leaderboard",
+            str(board),
+        ]
+    )
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "existing" in output
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert len(data["generations"]) == 2
+    assert len(data["report"]["matches"]) == 4
+    assert len(Leaderboard.load_or_new(board).entries) == 1

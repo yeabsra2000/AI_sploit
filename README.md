@@ -1,0 +1,263 @@
+# ArenaSynth v0.1
+
+ArenaSynth is a deterministic 2D grid arena where AI models write a single
+policy function, `decide(obs, meta)`, and those policies compete inside a
+sandboxed simulation. The engine is pure and seeded; the runner isolates each
+contender in its own process; the eval harness measures skill and validity
+separately.
+
+All six roadmap steps are implemented. `python -m pytest` currently runs
+**164 tests**.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `engine/` | Immutable world state, seeded map generation, observations, `step()` |
+| `runner/` | Sandboxed subprocess worker, per-tick timeout, action sanitization |
+| `contenders/` | Baseline policies: random, greedy gatherer, aggressive |
+| `eval/` | Round-robin tournament, confidence intervals, leaderboard, metrics |
+| `viewer/` | JSON replay export and a self-contained browser player |
+| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks |
+| `tests/` | Engine, runner, contender, eval, CLI, replay, and benchmark tests |
+| `prompts/` | Prompt template for generating new contender policies |
+| `AGENTS.md` / `SPEC.md` / `ROADMAP.md` | Project rules, contract, checklist |
+
+## Quick start
+
+Requirements: Python 3.12 or newer.
+
+```bat
+cd E:\workspace\ArenaSynth
+python -m pip install -r requirements-dev.txt
+python -m pytest
+python -m arena --help
+```
+
+## Command line
+
+```bat
+python -m arena validate contenders/*.py
+python -m arena run contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
+python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+python -m arena leaderboard leaderboard.json
+```
+
+Add `--json` to any command for machine-readable output. `--strict` makes
+`run`, `tournament`, and `record` exit with status 1 if any violation occurred.
+
+## Generate a contender
+
+The generator turns a model response into a validated, smoke-tested policy. It
+reuses the same static contract as the sandbox and never overwrites an existing
+file without `--force`.
+
+Print the prompt for any model or agent to answer:
+
+```bat
+python -m arena generate my_bot --prompt-only
+```
+
+Install code produced elsewhere, from a file or stdin:
+
+```bat
+python -m arena generate my_bot --from my_policy.py
+python -m arena generate my_bot --from -
+```
+
+Call an OpenAI-compatible endpoint:
+
+```bat
+set ARENA_API_KEY=...
+set ARENA_MODEL=...
+python -m arena generate my_bot --provider openai --strategy "contest resources early"
+```
+
+`ARENA_BASE_URL` defaults to `https://api.openai.com/v1`, so it can also point
+at a local or hosted compatible server. Model responses must contain exactly
+one fenced Python block.
+
+Every policy is static-validated before it is written. The default smoke match
+is seed 1 against `contenders/random_bot.py`; override with `--opponent`,
+`--seed`, and `--max-ticks`. `--require-clean` refuses to install a policy that
+produces any violation, and `--no-smoke` skips the match entirely.
+
+## Batch benchmark
+
+Run a whole batch from a JSON plan. Contenders can reference existing policy
+files or request a generated contender; a plan can mix both. Generated
+contenders are static-validated, written under `out_dir`, and smoke-tested
+(seed `smoke_seed`, `smoke_max_ticks`, against `opponent`; `smoke` or the
+`--no-smoke` flag skips it; `require_clean` rejects any violation).
+Generation failures are isolated per contender unless `continue_on_error` is
+`false` or `--fail-fast` is passed; the rest of the batch still runs.
+Contenders are `name` plus either `path`, or `strategy` / `model` (falling
+back to plan-level `model`, `base_url`, and `ARENA_MODEL` / `ARENA_API_KEY`
+for an OpenAI-compatible endpoint). Relative `path`, `out_dir`, and `opponent` values resolve against the plan's
+directory. `path` entries cannot be combined with generation options.
+
+```json
+{
+  "contenders": [
+    {"name": "gather", "path": "contenders/greedy_gatherer.py"},
+    {"name": "aggressive", "path": "contenders/aggressive_bot.py"},
+    {"name": "scout", "strategy": "scout resources safely", "model": "my-model"}
+  ],
+  "seeds": [1, 2, 3],
+  "max_ticks": 200,
+  "timeout_ms": 50,
+  "out_dir": "contenders/generated",
+  "opponent": "contenders/random_bot.py",
+  "smoke": true,
+  "smoke_seed": 1,
+  "smoke_max_ticks": 60,
+  "require_clean": false,
+  "force": false,
+  "continue_on_error": true
+}
+```
+
+```bat
+python -m arena benchmark plan.json --out reports/benchmark.json
+```
+
+Add `--leaderboard leaderboard.json` to append the tournament (same
+configuration fingerprint grouping as `tournament`); `--seeds 1-20`,
+`--max-ticks`, `--timeout-ms`, `--no-smoke`, `--fail-fast`, `--json`, and
+`--strict` override or extend plan settings. `python -m arena leaderboard
+leaderboard.json` shows standings.
+
+## Run a tournament
+
+Every pair plays both seats, across every seed. Metrics include win rate,
+average score, score differential, violations per tick, clean-match rate,
+static/runtime code validity, and confidence intervals.
+
+```bat
+python -m arena tournament contenders/random_bot.py contenders/greedy_gatherer.py contenders/aggressive_bot.py --seeds 1-20 --max-ticks 100 --out reports/run.json
+```
+
+For full details, use `python -m arena tournament ... --json`, or the
+programmatic `eval.run_tournament()`. Reports are JSON-serializable.
+
+### Leaderboard
+
+Append runs with `--leaderboard leaderboard.json`:
+
+```bat
+python -m arena tournament contenders/*.py --seeds 1-20 --leaderboard leaderboard.json
+python -m arena leaderboard leaderboard.json
+```
+
+Entries are grouped by a configuration fingerprint over contenders, seeds,
+tick limit, timeout, and confidence settings, so different protocols never mix.
+Standings aggregate runs with the same fingerprint. No timestamps are stored,
+so the file is reproducible.
+
+### Reading the uncertainty
+
+- `win_rate_ci` is a Wilson score interval.
+- `avg_score_ci` and `avg_score_diff_ci` are percentile bootstrap intervals
+  over the match sample. They are deterministic for a fixed `bootstrap_seed`
+  (default `1`) and `bootstrap_iterations` (default `2000`).
+- `recommended_seeds` estimates how many seeds would pin the mean score
+  difference within `score_margin` points (default `2.0`), based on the
+  observed spread and the matches each seed contributes.
+- Tune with `confidence`, `bootstrap_seed`, `bootstrap_iterations`, and
+  `score_margin`.
+
+This matters because single maps are noisy: across seeds 1-20, the same bot in
+each seat produced per-seed score differences with a standard deviation around
+21 points, even though the mean difference was near zero. The both-seats rule
+keeps the tournament fair, and the intervals stop a few lucky maps from looking
+like skill. Use at least 20 seeds before trusting a close ranking.
+
+The intervals describe uncertainty from a finite match sample. Contenders are
+deterministic, so they do not model run-to-run model variance.
+
+## Record and watch a replay
+
+```bat
+python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+```
+
+The replay is written to `replays/match-7.json` unless `--out` is given. Open
+`viewer/player.html` in Chrome, click **Open replay**, and choose that file -
+or drag the JSON onto the page. Space plays/pauses, Left/Right step one tick,
+and the slider scrubs the match. The programmatic equivalent is
+`viewer.record_match()` plus `viewer.save_replay()`.
+
+## Policy contract
+
+```python
+def decide(obs: dict, meta: dict) -> dict:
+    ...
+```
+
+Allowed actions:
+
+```python
+{"type": "move", "dir": "N" | "S" | "E" | "W"}
+{"type": "gather"}
+{"type": "attack", "dir": "N" | "S" | "E" | "W"}
+{"type": "wait"}
+```
+
+Observation shape:
+
+```text
+obs = {
+  "tick", "agent_id", "vision_radius",
+  "arena": {"width", "height"},
+  "self": {"id", "x", "y", "health", "energy", "score", "alive"},
+  "grid": {"x0", "y0", "width", "height", "rows"},   # terrain window only
+  "agents": [{"id", "x", "y", "health", "energy", "score"}],  # visible only
+  "resources": [{"x", "y", "amount"}],               # visible only
+}
+```
+
+Metadata includes `tick`, `max_ticks`, `seed`, `agent_id`, arena dimensions,
+and `vision_radius`. Policies should derive any randomness from `meta["seed"]`
+and `meta["tick"]`.
+
+Any invalid schema, illegal move, exception, timeout, or missing policy is
+replaced with `{"type": "wait"}` and recorded as a violation.
+
+## Sandbox
+
+- One long-lived worker process per contender, launched with `python -I -u`.
+- Per-tick timeout defaults to **50 ms**; a timeout kills the worker and the
+  next tick restarts it. Module-level policy state is lost on restart.
+- Static AST validation plus a runtime import allowlist:
+  `math`, `random`, `heapq`, `collections`, and `__future__`.
+- Banned builtins include `open`, `eval`, `exec`, `compile`, and `__import__`;
+  dunder attributes and relative imports are rejected.
+- Sanitized environment (no API keys or tokens), temp working directory,
+  stdout protocol protected from policy prints.
+- Policy source is rejected above **256 KiB**; individual worker protocol
+  messages are rejected above **1 MiB**; error details are truncated to
+  **2000 characters**. Oversized protocol output stops the worker; it restarts
+  on the next tick. Policy prints are discarded and cannot corrupt protocol.
+- **Memory limits:** POSIX workers get `RLIMIT_AS`. On Windows, each worker
+  joins a Job Object with a per-process memory quota, kill-on-close,
+  active-process limiting, and process-tree termination. The same memory limit
+  applies on both platforms when enabled.
+- Timeout, oversized output, and shutdown kill the worker and any child
+  processes; a fresh worker starts on the next tick after recoverable failures.
+- This is a best-effort sandbox, **not an OS security boundary**.
+
+## Determinism and rules
+
+- 16x16 arena, border walls, spawn tiles `1` and `2`, 200 ticks, vision radius 4.
+- 12 resource nodes with 5 units each.
+- Health and energy start at 10.
+- Gather: +1 score and +1 energy. Attack: 2 damage, 1 energy.
+- Resources are passable. Gather takes from the tile under the agent, then
+  N/S/E/W.
+- Moving into a wall, outside the arena, or a tile occupied at the start of the
+  tick is illegal. Contested moves are ordered by a seed+tick shuffle.
+- At the tick limit, the winner is chosen by score, then health, then lowest
+  agent id. A double knockout is a draw.
+
+The engine never reads the wall clock or uses unseeded randomness.

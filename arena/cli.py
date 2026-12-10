@@ -1,0 +1,692 @@
+"""Command-line interface for ArenaSynth.
+
+Examples:
+    python -m arena validate contenders/*.py
+    python -m arena run contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+    python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
+    python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+    python -m arena leaderboard leaderboard.json
+    python -m arena generate my_bot --prompt-only
+    python -m arena generate my_bot --from my_policy.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Sequence
+
+from eval import (
+    DEFAULT_CONFIDENCE,
+    DEFAULT_ITERATIONS,
+    Contender,
+    Leaderboard,
+    play_match,
+    run_tournament,
+)
+from runner import (
+    DEFAULT_STARTUP_TIMEOUT,
+    DEFAULT_TIMEOUT_MS,
+    PolicyValidationError,
+    validate_policy_file,
+)
+from viewer import record_match, save_replay
+from .benchmark import load_plan, run_benchmark
+from .generate import (
+    DEFAULT_OPPONENT,
+    DEFAULT_OUT_DIR,
+    GenerationError,
+    OpenAICompatibleClient,
+    build_prompt,
+    generate_contender,
+)
+
+MAX_SEEDS = 10_000
+
+
+def parse_seeds(spec: str) -> list[int]:
+    """Parse ``"1-3,7,10-12"`` into a sorted, de-duplicated seed list."""
+    seeds: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            low_text, high_text = part.split("-", 1)
+            low = int(low_text)
+            high = int(high_text)
+            if high < low:
+                raise ValueError(f"invalid seed range: {part!r}")
+            if high - low + 1 > MAX_SEEDS:
+                raise ValueError(f"seed range too large: {part!r}")
+            seeds.update(range(low, high + 1))
+        else:
+            seeds.add(int(part))
+
+    if not seeds:
+        raise ValueError("no seeds given")
+    if any(seed < 0 for seed in seeds):
+        raise ValueError("seeds must not be negative")
+    return sorted(seeds)
+
+
+def _format_seeds(seeds: Sequence[int]) -> str:
+    ordered = sorted(int(seed) for seed in seeds)
+    if not ordered:
+        return "[]"
+
+    parts: list[str] = []
+    start = previous = ordered[0]
+    for seed in ordered[1:]:
+        if seed == previous + 1:
+            previous = seed
+            continue
+        parts.append(str(start) if start == previous else f"{start}-{previous}")
+        start = previous = seed
+    parts.append(str(start) if start == previous else f"{start}-{previous}")
+    return "[" + ",".join(parts) + "]"
+
+
+def _print_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    widths = [
+        max([len(str(header))] + [len(str(row[index])) for row in rows])
+        for index, header in enumerate(headers)
+    ]
+    print("  ".join(str(header).ljust(width) for header, width in zip(headers, widths)))
+    print("  ".join("-" * width for width in widths))
+    for row in rows:
+        print(
+            "  ".join(
+                str(value).ljust(width)
+                for value, width in zip(row, widths)
+            )
+        )
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
+
+
+def _add_match_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--max-ticks", type=_positive_int, default=200)
+    parser.add_argument(
+        "--timeout-ms",
+        type=_positive_int,
+        default=DEFAULT_TIMEOUT_MS,
+        help="per-tick policy timeout in milliseconds",
+    )
+
+
+def _match_args_to_players(
+    first: str,
+    second: str,
+    names: Sequence[str] | None,
+) -> list[Contender | str]:
+    if names is None:
+        return [first, second]
+    if len(names) != 2:
+        raise ValueError("--names requires exactly two values")
+    return [
+        Contender(name=names[0], path=Path(first)),
+        Contender(name=names[1], path=Path(second)),
+    ]
+
+
+def _expand_paths(paths: Sequence[Path]) -> list[Path]:
+    """Expand shell-style globs so the CLI works the same in every shell."""
+    expanded: list[Path] = []
+    for path in paths:
+        text = str(path)
+        if any(character in text for character in "*?["):
+            matches = sorted(glob.glob(text))
+            if not matches:
+                raise ValueError(f"no files match: {text}")
+            expanded.extend(Path(match) for match in matches)
+        else:
+            expanded.append(path)
+    return expanded
+
+
+def _require_files(paths: Sequence[Path | str]) -> None:
+    missing = [str(path) for path in paths if not Path(path).is_file()]
+    if missing:
+        raise ValueError("policy file not found: " + ", ".join(missing))
+
+
+def _paths(players: Sequence[Contender | str]) -> list[str]:
+    return [
+        str(player.path) if isinstance(player, Contender) else str(player)
+        for player in players
+    ]
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    results = []
+    failed = False
+    for path in _expand_paths(args.paths):
+        try:
+            validate_policy_file(path)
+            results.append({"path": str(path), "valid": True, "error": None})
+        except PolicyValidationError as exc:
+            failed = True
+            results.append({"path": str(path), "valid": False, "error": str(exc)})
+
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        for result in results:
+            status = "ok" if result["valid"] else "INVALID"
+            detail = f" - {result['error']}" if result["error"] else ""
+            print(f"{status:8} {result['path']}{detail}")
+    return 1 if failed else 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    players = _match_args_to_players(args.first, args.second, args.names)
+    _require_files(_paths(players))
+    record = play_match(
+        players[0],
+        players[1],
+        seed=args.seed,
+        max_ticks=args.max_ticks,
+        timeout_ms=args.timeout_ms,
+    )
+
+    if args.json:
+        print(json.dumps(record.to_dict(), indent=2))
+    else:
+        winner = record.winner if record.winner is not None else "draw"
+        print(
+            f"seed {record.seed} | winner {winner} | "
+            f"{record.ticks} ticks | {len(record.violations)} violations"
+        )
+        for seat, name in ((0, record.agent0), (1, record.agent1)):
+            outcome = "draw"
+            if record.winner == name:
+                outcome = "win"
+            elif record.winner is not None:
+                outcome = "loss"
+            print(f"  {name:20} {record.scores[name]:4}  {outcome}")
+        for violation in record.violations:
+            print(
+                f"  ! tick {violation.tick} agent {violation.agent_id} "
+                f"{violation.kind}: {violation.detail}"
+            )
+
+    if args.strict and record.violations:
+        return 1
+    return 0
+
+
+def _print_report(report) -> None:
+    print(
+        f"seeds {_format_seeds(report.seeds)} | max_ticks {report.max_ticks} | "
+        f"timeout {report.timeout_ms}ms | "
+        f"confidence {report.confidence:.0%} | "
+        f"{len(report.matches)} matches"
+    )
+    rows = []
+    for stats in sorted(
+        report.stats.values(),
+        key=lambda item: (-item.win_rate, -item.avg_score_diff, item.name),
+    ):
+        low, high = stats.win_rate_ci
+        rows.append(
+            [
+                stats.name,
+                str(stats.wins),
+                str(stats.losses),
+                str(stats.draws),
+                f"{stats.win_rate:.0%}",
+                f"{low:.0%}-{high:.0%}",
+                f"{stats.avg_score:.1f}",
+                f"{stats.avg_score_diff:+.1f}",
+                str(stats.violations),
+                f"{stats.clean_match_rate:.0%}",
+                str(stats.recommended_seeds),
+            ]
+        )
+    _print_table(
+        [
+            "name",
+            "W",
+            "L",
+            "D",
+            "win%",
+            f"{report.confidence:.0%} CI",
+            "avg",
+            "diff",
+            "viol",
+            "clean%",
+            "seeds~",
+        ],
+        rows,
+    )
+
+
+def _cmd_tournament(args: argparse.Namespace) -> int:
+    seeds = parse_seeds(args.seeds)
+    contenders = _expand_paths(args.contenders)
+    _require_files(contenders)
+    report = run_tournament(
+        contenders,
+        seeds,
+        max_ticks=args.max_ticks,
+        timeout_ms=args.timeout_ms,
+        startup_timeout=DEFAULT_STARTUP_TIMEOUT,
+        confidence=args.confidence,
+        bootstrap_iterations=args.bootstrap_iterations,
+        bootstrap_seed=args.bootstrap_seed,
+        score_margin=args.score_margin,
+    )
+
+    saved: Path | None = None
+    if args.out is not None:
+        saved = Path(args.out)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(
+            json.dumps(report.to_dict(), indent=2),
+            encoding="utf-8",
+        )
+
+    if args.leaderboard is not None:
+        board = Leaderboard.load_or_new(args.leaderboard)
+        board.add_report(report)
+        board.save(args.leaderboard)
+
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        _print_report(report)
+        if saved is not None:
+            print(f"report: {saved}")
+        if args.leaderboard is not None:
+            print(f"leaderboard: {args.leaderboard}")
+
+    if args.strict:
+        dirty = any(record.violations for record in report.matches)
+        invalid = any(not stats.code_valid for stats in report.stats.values())
+        if dirty or invalid:
+            return 1
+    return 0
+
+
+def _cmd_record(args: argparse.Namespace) -> int:
+    players = _match_args_to_players(args.first, args.second, args.names)
+    _require_files(_paths(players))
+    names = None if args.names is None else list(args.names)
+    replay = record_match(
+        args.seed,
+        _paths(players),
+        names=names,
+        max_ticks=args.max_ticks,
+        timeout_ms=args.timeout_ms,
+    )
+
+    destination = Path(args.out or f"replays/match-{args.seed}.json")
+    saved = save_replay(replay, destination)
+
+    if args.json:
+        print(
+            json.dumps(
+                {"path": str(saved), "replay": replay.to_dict()},
+                indent=2,
+            )
+        )
+    else:
+        winner = replay.winner if replay.winner is not None else "draw"
+        print(
+            f"seed {replay.seed} | winner {winner} | "
+            f"{len(replay.frames)} frames | "
+            f"{len(replay.violations)} violations"
+        )
+        print(f"replay: {saved}")
+
+    if args.strict and replay.violations:
+        return 1
+    return 0
+
+
+def _cmd_leaderboard(args: argparse.Namespace) -> int:
+    board = Leaderboard.load_or_new(args.path)
+    if not board.entries:
+        if args.json:
+            print(json.dumps({"configs": [], "standings": {}}))
+        else:
+            print(f"no entries in {args.path}")
+        return 0
+
+    if args.config is not None:
+        if args.config not in board.configs():
+            raise ValueError(f"unknown config hash: {args.config}")
+        groups = {args.config: board.standings(args.config)}
+    else:
+        groups = board.grouped_standings()
+
+    if args.json:
+        payload = {
+            "configs": {
+                fingerprint: board.configs()[fingerprint]
+                for fingerprint in groups
+            },
+            "standings": {
+                fingerprint: [standing.to_dict() for standing in standings]
+                for fingerprint, standings in groups.items()
+            },
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    for fingerprint, standings in groups.items():
+        config = board.configs()[fingerprint]
+        runs = max((standing.runs for standing in standings), default=0)
+        print(
+            f"config {fingerprint[:12]} | "
+            f"seeds {_format_seeds(config.get('seeds', []))} | "
+            f"max_ticks {config.get('max_ticks')} | "
+            f"timeout {config.get('timeout_ms')}ms | runs {runs}"
+        )
+        rows = [
+            [
+                standing.name,
+                str(standing.runs),
+                str(standing.wins),
+                str(standing.losses),
+                str(standing.draws),
+                f"{standing.win_rate:.0%}",
+                f"{standing.avg_score:.1f}",
+                f"{standing.avg_score_diff:+.1f}",
+                str(standing.violations),
+                f"{standing.clean_match_rate:.0%}",
+                "yes" if standing.code_valid else "no",
+            ]
+            for standing in standings
+        ]
+        _print_table(
+            [
+                "name",
+                "runs",
+                "W",
+                "L",
+                "D",
+                "win%",
+                "avg",
+                "diff",
+                "viol",
+                "clean%",
+                "valid",
+            ],
+            rows,
+        )
+        print()
+
+    return 0
+
+
+def _cmd_generate(args: argparse.Namespace) -> int:
+    if args.prompt_only:
+        print(build_prompt(args.name, args.strategy))
+        return 0
+
+    if args.provider is not None and args.from_path is not None:
+        raise GenerationError("use either --provider or --from, not both")
+
+    source = None
+    client = None
+    if args.provider is not None:
+        client = OpenAICompatibleClient.from_env(
+            model=args.model,
+            base_url=args.base_url,
+        )
+    elif args.from_path is not None:
+        if str(args.from_path) == "-":
+            source = sys.stdin.read()
+        else:
+            source = Path(args.from_path).read_text(encoding="utf-8-sig")
+    else:
+        if sys.stdin.isatty():
+            raise GenerationError(
+                "provide --from PATH, --from -, or --provider openai"
+            )
+        source = sys.stdin.read()
+
+    try:
+        result = generate_contender(
+            args.name,
+            strategy=args.strategy,
+            source=source,
+            client=client,
+            out_dir=args.out_dir,
+            force=args.force,
+            seed=args.seed,
+            opponent=args.opponent,
+            max_ticks=args.max_ticks,
+            timeout_ms=args.timeout_ms,
+            run_smoke=not args.no_smoke,
+            require_clean=args.require_clean,
+        )
+    except (GenerationError, PolicyValidationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(f"wrote {result.path}")
+        if result.smoke is not None:
+            smoke = result.smoke
+            winner = smoke["winner"] if smoke["winner"] is not None else "draw"
+            print(
+                f"smoke: seed {smoke['seed']} vs {smoke['agent1']} -> "
+                f"{winner} in {smoke['ticks']} ticks, "
+                f"{len(smoke['violations'])} violations"
+            )
+    return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    plan = load_plan(args.plan)
+
+    updates: dict = {}
+    if args.seeds is not None:
+        updates["seeds"] = tuple(parse_seeds(args.seeds))
+    if args.max_ticks is not None:
+        updates["max_ticks"] = args.max_ticks
+    if args.timeout_ms is not None:
+        updates["timeout_ms"] = args.timeout_ms
+    if args.no_smoke:
+        updates["smoke"] = False
+    if args.fail_fast:
+        updates["continue_on_error"] = False
+    if updates:
+        plan = replace(plan, **updates)
+
+    try:
+        result = run_benchmark(plan, leaderboard_path=args.leaderboard)
+    except (GenerationError, PolicyValidationError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    saved: Path | None = None
+    if args.out is not None:
+        saved = Path(args.out)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(
+            json.dumps(result.to_dict(), indent=2),
+            encoding="utf-8",
+        )
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        for item in result.generations:
+            if item["status"] == "generated":
+                smoke = item.get("smoke")
+                detail = ""
+                if smoke is not None:
+                    detail = f" | smoke {len(smoke['violations'])} violations"
+                print(f"generated {item['name']} -> {item['path']}{detail}")
+            else:
+                print(f"existing  {item['name']} -> {item['path']}")
+        for failure in result.failures:
+            print(f"FAILED    {failure['name']}: {failure['error']}")
+
+        _print_report(result.report)
+        if saved is not None:
+            print(f"report: {saved}")
+        if result.leaderboard is not None:
+            print(f"leaderboard: {result.leaderboard}")
+
+    if args.strict:
+        dirty = any(record.violations for record in result.report.matches)
+        invalid = any(
+            not stats.code_valid for stats in result.report.stats.values()
+        )
+        if result.failures or dirty or invalid:
+            return 1
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="arena",
+        description="Run deterministic ArenaSynth matches and tournaments.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    validate = subparsers.add_parser("validate", help="statically check policy files")
+    validate.add_argument("paths", nargs="+", type=Path)
+    validate.add_argument("--json", action="store_true")
+    validate.set_defaults(func=_cmd_validate)
+
+    run = subparsers.add_parser("run", help="play one match")
+    run.add_argument("first", type=Path)
+    run.add_argument("second", type=Path)
+    run.add_argument("--seed", type=int, default=1)
+    run.add_argument("--names", nargs=2, metavar=("NAME0", "NAME1"))
+    run.add_argument("--json", action="store_true")
+    run.add_argument("--strict", action="store_true", help="exit 1 on any violation")
+    _add_match_options(run)
+    run.set_defaults(func=_cmd_run)
+
+    tournament = subparsers.add_parser(
+        "tournament", help="run a round-robin tournament"
+    )
+    tournament.add_argument("contenders", nargs="+", type=Path)
+    tournament.add_argument("--seeds", default="1", help="e.g. 1-20,42")
+    tournament.add_argument("--out", type=Path, help="write the report JSON here")
+    tournament.add_argument(
+        "--leaderboard",
+        type=Path,
+        help="append the run to this leaderboard file",
+    )
+    tournament.add_argument("--json", action="store_true")
+    tournament.add_argument("--strict", action="store_true")
+    tournament.add_argument(
+        "--confidence", type=float, default=DEFAULT_CONFIDENCE
+    )
+    tournament.add_argument(
+        "--bootstrap-iterations", type=_positive_int, default=DEFAULT_ITERATIONS
+    )
+    tournament.add_argument("--bootstrap-seed", type=int, default=1)
+    tournament.add_argument("--score-margin", type=float, default=2.0)
+    _add_match_options(tournament)
+    tournament.set_defaults(func=_cmd_tournament)
+
+    record = subparsers.add_parser("record", help="record a replay JSON")
+    record.add_argument("first", type=Path)
+    record.add_argument("second", type=Path)
+    record.add_argument("--seed", type=int, required=True)
+    record.add_argument("--names", nargs=2, metavar=("NAME0", "NAME1"))
+    record.add_argument("--out", type=Path)
+    record.add_argument("--json", action="store_true")
+    record.add_argument("--strict", action="store_true")
+    _add_match_options(record)
+    record.set_defaults(func=_cmd_record)
+
+    leaderboard = subparsers.add_parser(
+        "leaderboard", help="show persisted standings"
+    )
+    leaderboard.add_argument("path", nargs="?", default="leaderboard.json")
+    leaderboard.add_argument("--config", help="only show this config hash")
+    leaderboard.add_argument("--json", action="store_true")
+    leaderboard.set_defaults(func=_cmd_leaderboard)
+
+    benchmark = subparsers.add_parser(
+        "benchmark",
+        help="generate or load a batch, then run a tournament",
+    )
+    benchmark.add_argument("plan", type=Path, help="benchmark plan JSON")
+    benchmark.add_argument("--seeds", help="override plan seeds, e.g. 1-20")
+    benchmark.add_argument("--max-ticks", type=_positive_int)
+    benchmark.add_argument("--timeout-ms", type=_positive_int)
+    benchmark.add_argument("--out", type=Path, help="write the full result JSON")
+    benchmark.add_argument(
+        "--leaderboard", type=Path, help="append the tournament to this file"
+    )
+    benchmark.add_argument("--no-smoke", action="store_true")
+    benchmark.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="stop instead of isolating a failed contender",
+    )
+    benchmark.add_argument("--json", action="store_true")
+    benchmark.add_argument("--strict", action="store_true")
+    benchmark.set_defaults(func=_cmd_benchmark)
+
+    generate = subparsers.add_parser(
+        "generate", help="generate, validate, and install a contender"
+    )
+    generate.add_argument("name", help="file stem for contenders/<name>.py")
+    generate.add_argument("--strategy", default="", help="strategy focus")
+    generate.add_argument(
+        "--from",
+        dest="from_path",
+        type=Path,
+        help="policy file to install, or - for stdin",
+    )
+    generate.add_argument(
+        "--provider",
+        choices=["openai"],
+        help="call an OpenAI-compatible chat completions endpoint",
+    )
+    generate.add_argument("--model", help="model id for --provider")
+    generate.add_argument("--base-url", help="override the provider base URL")
+    generate.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    generate.add_argument("--force", action="store_true")
+    generate.add_argument("--seed", type=int, default=1)
+    generate.add_argument("--opponent", type=Path, default=DEFAULT_OPPONENT)
+    generate.add_argument("--max-ticks", type=_positive_int, default=60)
+    generate.add_argument(
+        "--timeout-ms", type=_positive_int, default=DEFAULT_TIMEOUT_MS
+    )
+    generate.add_argument("--no-smoke", action="store_true")
+    generate.add_argument(
+        "--require-clean",
+        action="store_true",
+        help="reject the policy if the smoke match has any violation",
+    )
+    generate.add_argument(
+        "--prompt-only", action="store_true", help="print the prompt and exit"
+    )
+    generate.add_argument("--json", action="store_true")
+    generate.set_defaults(func=_cmd_generate)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2

@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArenaSynth Replay</title>
+<style>
+  :root {
+    --bg: #060b16;
+    --panel: #0d1628;
+    --panel-2: #111d33;
+    --line: #22314d;
+    --text: #e5edf9;
+    --muted: #8ea3c0;
+    --accent: #38bdf8;
+    --accent-2: #fb7185;
+    --good: #34d399;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(circle at 20% -10%, #102344 0, transparent 45%), var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  body.dragging { outline: 2px dashed var(--accent); outline-offset: -8px; }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 800; letter-spacing: 0.04em; font-size: 17px; white-space: nowrap; }
+  .brand span { color: var(--accent); }
+  .brand em { font-style: normal; color: var(--muted); font-weight: 500; margin-left: 6px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .file-button {
+    margin-left: auto;
+    cursor: pointer;
+    background: var(--accent);
+    color: #04121f;
+    font-weight: 700;
+    padding: 9px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+  }
+  .file-button input { display: none; }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    min-height: 0;
+  }
+  .stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    min-width: 0;
+  }
+  #arena {
+    width: min(72vh, 100%);
+    aspect-ratio: 1 / 1;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #0b1526;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  }
+  .empty {
+    position: absolute;
+    inset: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+    border: 1px dashed var(--line);
+    border-radius: 14px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .empty strong { color: var(--text); font-size: 17px; }
+  .empty span { max-width: 380px; font-size: 13px; line-height: 1.5; }
+  .empty[hidden] { display: none; }
+  .side {
+    border-left: 1px solid var(--line);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow: auto;
+  }
+  .status {
+    font-size: 13px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 9px 12px;
+  }
+  .scoreboard { display: flex; flex-direction: column; gap: 10px; }
+  .agent-card {
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--agent-color);
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .agent-card.dead { opacity: 0.48; }
+  .agent-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--agent-color); }
+  .stats { display: flex; gap: 12px; margin-top: 7px; color: var(--muted); font-size: 12px; }
+  .stats b { color: var(--text); }
+  .controls {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 11px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tickline { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+  #winner { color: var(--good); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .buttons { display: flex; gap: 8px; align-items: center; }
+  button, select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: #04121f; font-weight: 700; min-width: 78px; }
+  select { margin-left: auto; }
+  .legend {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .hint { color: var(--muted); font-size: 11px; margin: 0; line-height: 1.5; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+    #arena { width: min(70vh, 100%); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">ARENA<span>SYNTH</span><em>Replay</em></div>
+  <div class="meta" id="meta">Open a replay JSON to begin.</div>
+  <label class="file-button">Open replay<input id="file" type="file" accept=".json,application/json"></label>
+</header>
+
+<main>
+  <section class="stage">
+    <canvas id="arena" width="640" height="640" aria-label="Arena replay"></canvas>
+    <div class="empty" id="empty">
+      <strong>Drop a replay JSON here</strong>
+      <span>or use "Open replay". Generate one with viewer.record_match().</span>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="status" id="status">No replay loaded</div>
+    <div class="scoreboard" id="scoreboard"></div>
+
+    <div class="controls">
+      <div class="tickline"><span id="tick">Tick 0 / 0</span><span id="winner"></span></div>
+      <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Replay timeline">
+      <div class="buttons">
+        <button id="back" type="button" title="Previous tick">&#9664;</button>
+        <button id="play" type="button" class="primary">Play</button>
+        <button id="forward" type="button" title="Next tick">&#9654;</button>
+        <select id="speed" aria-label="Playback speed">
+          <option value="500">0.5x</option>
+          <option value="250" selected>1x</option>
+          <option value="120">2x</option>
+          <option value="50">4x</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span><i class="swatch" style="background:#1f2937"></i>Wall</span>
+      <span><i class="swatch" style="background:#0b1526"></i>Floor</span>
+      <span><i class="swatch" style="background:#14532d"></i>Resource</span>
+      <span><i class="swatch" style="background:#1e3a8a"></i>Spawn</span>
+      <span><i class="swatch" style="background:#38bdf8"></i>Agent 0</span>
+      <span><i class="swatch" style="background:#fb7185"></i>Agent 1</span>
+    </div>
+    <p class="hint">Space: play / pause. Left and Right: step one tick. Drop another JSON to switch matches.</p>
+  </aside>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.querySelector("#arena");
+  const ctx = canvas.getContext("2d");
+  const fileInput = document.querySelector("#file");
+  const meta = document.querySelector("#meta");
+  const empty = document.querySelector("#empty");
+  const status = document.querySelector("#status");
+  const scoreboard = document.querySelector("#scoreboard");
+  const slider = document.querySelector("#slider");
+  const tickLabel = document.querySelector("#tick");
+  const winnerLabel = document.querySelector("#winner");
+  const playButton = document.querySelector("#play");
+  const backButton = document.querySelector("#back");
+  const forwardButton = document.querySelector("#forward");
+  const speed = document.querySelector("#speed");
+
+  const AGENT_COLORS = ["#38bdf8", "#fb7185"];
+  const TILE_COLORS = {
+    "#": "#1f2937",
+    ".": "#0b1526",
+    "R": "#14532d",
+    "1": "#1e3a8a",
+    "2": "#4c1d95"
+  };
+
+  const state = { replay: null, index: 0, playing: false, timer: null };
+
+  function currentFrame() {
+    if (!state.replay) return null;
+    return state.replay.frames[state.index];
+  }
+
+  function pause() {
+    state.playing = false;
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    playButton.textContent = "Play";
+  }
+
+  function schedule() {
+    if (!state.playing) return;
+    const delay = Number(speed.value) || 250;
+    state.timer = setTimeout(() => {
+      if (!state.replay) { pause(); return; }
+      if (state.index >= state.replay.frames.length - 1) { pause(); return; }
+      setIndex(state.index + 1);
+      schedule();
+    }, delay);
+  }
+
+  function play() {
+    if (!state.replay) return;
+    if (state.index >= state.replay.frames.length - 1) setIndex(0);
+    state.playing = true;
+    playButton.textContent = "Pause";
+    schedule();
+  }
+
+  function toggle() {
+    if (!state.replay) return;
+    if (state.playing) pause(); else play();
+  }
+
+  function setIndex(index) {
+    if (!state.replay) return;
+    state.index = Math.max(0, Math.min(state.replay.frames.length - 1, index));
+    slider.value = String(state.index);
+    render();
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[character]));
+  }
+
+  function loadReplay(data) {
+    if (!data || data.version !== 1) throw new Error("not an ArenaSynth v1 replay");
+    if (!Array.isArray(data.frames) || data.frames.length === 0) throw new Error("replay has no frames");
+    if (!Array.isArray(data.contenders) || data.contenders.length !== 2) throw new Error("replay has no contenders");
+
+    pause();
+    state.replay = data;
+    state.index = 0;
+    slider.min = "0";
+    slider.max = String(data.frames.length - 1);
+    slider.value = "0";
+    empty.hidden = true;
+    meta.textContent = "seed " + data.seed + " | max " + data.max_ticks + " ticks | " +
+      data.contenders[0] + " vs " + data.contenders[1];
+    render();
+  }
+
+  async function readFile(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      loadReplay(data);
+    } catch (error) {
+      pause();
+      empty.hidden = false;
+      empty.innerHTML = "<strong>Could not load replay</strong><span>" + escapeHtml(error.message) + "</span>";
+      status.textContent = "Load failed";
+      meta.textContent = "Open a replay JSON to begin.";
+    }
+  }
+
+  function fitCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const side = Math.max(1, Math.floor(Math.min(rect.width, rect.height)));
+    const pixels = Math.round(side * dpr);
+    if (canvas.width !== pixels || canvas.height !== pixels) {
+      canvas.width = pixels;
+      canvas.height = pixels;
+    }
+    return { side, dpr };
+  }
+
+  function draw() {
+    const frame = currentFrame();
+    if (!frame) return;
+    const fitted = fitCanvas();
+    const side = fitted.side;
+    ctx.setTransform(fitted.dpr, 0, 0, fitted.dpr, 0, 0);
+    ctx.clearRect(0, 0, side, side);
+
+    const cell = side / frame.width;
+    for (let y = 0; y < frame.height; y += 1) {
+      const row = frame.tiles[y];
+      for (let x = 0; x < frame.width; x += 1) {
+        ctx.fillStyle = TILE_COLORS[row[x]] || TILE_COLORS["."];
+        ctx.fillRect(x * cell, y * cell, cell + 0.5, cell + 0.5);
+      }
+    }
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < frame.width; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(i * cell, 0);
+      ctx.lineTo(i * cell, side);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i * cell);
+      ctx.lineTo(side, i * cell);
+      ctx.stroke();
+    }
+
+    if (cell >= 22) {
+      ctx.fillStyle = "rgba(187, 247, 208, 0.85)";
+      ctx.font = Math.floor(cell * 0.3) + "px ui-monospace, monospace";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      for (const resource of frame.resources) {
+        ctx.fillText(String(resource.amount), (resource.x + 1) * cell - 3, (resource.y + 1) * cell - 2);
+      }
+    }
+
+    for (const agent of frame.agents) {
+      if (!agent.alive) continue;
+      const centerX = (agent.x + 0.5) * cell;
+      const centerY = (agent.y + 0.5) * cell;
+      const radius = Math.max(3, cell * 0.31);
+
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+      ctx.fillStyle = AGENT_COLORS[agent.id % AGENT_COLORS.length];
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, cell * 0.05);
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.stroke();
+
+      ctx.fillStyle = "#06101f";
+      ctx.font = "bold " + Math.max(8, Math.floor(cell * 0.32)) + "px ui-sans-serif, system-ui";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(agent.id), centerX, centerY + 0.5);
+
+      const barWidth = cell * 0.68;
+      const barHeight = Math.max(2, cell * 0.09);
+      const barX = centerX - barWidth / 2;
+      const barY = centerY - radius - barHeight - 3;
+      const healthRatio = Math.max(0, Math.min(1, agent.health / 10));
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillRect(barX, barY, barWidth, barHeight);
+      ctx.fillStyle = healthRatio > 0.5 ? "#34d399" : healthRatio > 0.2 ? "#fbbf24" : "#f87171";
+      ctx.fillRect(barX, barY, barWidth * healthRatio, barHeight);
+    }
+  }
+
+  function renderScoreboard(frame) {
+    const names = state.replay.contenders;
+    scoreboard.innerHTML = "";
+    for (const agent of frame.agents) {
+      const card = document.createElement("div");
+      card.className = "agent-card" + (agent.alive ? "" : " dead");
+      card.style.setProperty("--agent-color", AGENT_COLORS[agent.id % AGENT_COLORS.length]);
+      card.innerHTML =
+        '<div class="agent-head"><span class="dot"></span><strong>' +
+        escapeHtml(names[agent.id] || ("agent " + agent.id)) +
+        "</strong></div>" +
+        '<div class="stats"><span>HP <b>' + agent.health +
+        "</b></span><span>EN <b>" + agent.energy +
+        "</b></span><span>Score <b>" + agent.score + "</b></span></div>";
+      scoreboard.appendChild(card);
+    }
+  }
+
+  function render() {
+    const frame = currentFrame();
+    if (!frame || !state.replay) return;
+
+    draw();
+    renderScoreboard(frame);
+
+    const lastTick = state.replay.frames[state.replay.frames.length - 1].tick;
+    tickLabel.textContent = "Tick " + frame.tick + " / " + lastTick;
+    if (frame.done) {
+      winnerLabel.textContent = frame.winner === null
+        ? "Draw"
+        : "Winner: " + (state.replay.contenders[frame.winner] || ("agent " + frame.winner));
+    } else {
+      winnerLabel.textContent = "";
+    }
+
+    const totalViolations = Array.isArray(state.replay.violations) ? state.replay.violations.length : 0;
+    status.textContent = (frame.done ? "Match complete" : "Live replay") + " | " +
+      totalViolations + " violation" + (totalViolations === 1 ? "" : "s");
+  }
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (file) readFile(file);
+  });
+
+  playButton.addEventListener("click", toggle);
+  backButton.addEventListener("click", () => { pause(); setIndex(state.index - 1); });
+  forwardButton.addEventListener("click", () => { pause(); setIndex(state.index + 1); });
+  slider.addEventListener("input", () => { pause(); setIndex(Number(slider.value)); });
+
+  window.addEventListener("keydown", (event) => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    if (event.code === "Space") {
+      event.preventDefault();
+      toggle();
+    } else if (event.code === "ArrowRight") {
+      event.preventDefault();
+      pause();
+      setIndex(state.index + 1);
+    } else if (event.code === "ArrowLeft") {
+      event.preventDefault();
+      pause();
+      setIndex(state.index - 1);
+    }
+  });
+
+  window.addEventListener("resize", () => { if (state.replay) draw(); });
+
+  document.body.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    document.body.classList.add("dragging");
+  });
+  document.body.addEventListener("dragleave", () => {
+    document.body.classList.remove("dragging");
+  });
+  document.body.addEventListener("drop", (event) => {
+    event.preventDefault();
+    document.body.classList.remove("dragging");
+    const file = event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file) readFile(file);
+  });
+})();
+</script>
+</body>
+</html>
