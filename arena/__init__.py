@@ -1,4 +1,4 @@
-"""ArenaSynth command-line entry point."""
+"""AI Sploit command-line entry point."""
 
 from .benchmark import (
     BenchmarkError,

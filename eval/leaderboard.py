@@ -1,4 +1,4 @@
-"""Persistent tournament leaderboard for ArenaSynth.
+"""Persistent tournament leaderboard for AI Sploit.
 
 A leaderboard stores one entry per tournament run. Entries are grouped by a
 configuration fingerprint so results from different seeds, tick limits, or

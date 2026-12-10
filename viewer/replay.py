@@ -1,4 +1,4 @@
-"""Replay recording, JSON export, and loading for ArenaSynth v0.1."""
+"""Replay recording, JSON export, and loading for AI Sploit v0.1."""
 
 from __future__ import annotations
 

@@ -1,2 +1,2 @@
-# Development tools for ArenaSynth v0.1
+# Development tools for AI Sploit v0.1
 pytest>=8.0

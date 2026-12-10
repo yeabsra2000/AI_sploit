@@ -1,4 +1,4 @@
-"""ArenaSynth evaluation harness."""
+"""AI Sploit evaluation harness."""
 
 from .leaderboard import (
     LEADERBOARD_VERSION,

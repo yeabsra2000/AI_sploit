@@ -95,7 +95,7 @@ def test_replay_schema_validation(tmp_path: Path) -> None:
 def test_player_is_self_contained() -> None:
     html = PLAYER.read_text(encoding="utf-8")
 
-    assert "ArenaSynth" in html
+    assert "AI Sploit" in html
     assert "<canvas" in html
     assert "data.frames" in html
     assert "http://" not in html

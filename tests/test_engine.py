@@ -1,4 +1,4 @@
-"""Initial unit tests for the ArenaSynth deterministic engine."""
+"""Initial unit tests for the AI Sploit deterministic engine."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-﻿# SPEC.md — ArenaSynth v0.1 Specification
+﻿# SPEC.md — AI Sploit v0.1 Specification
 
 ## World & Tick Loop
 - **Arena:** 2D discrete grid (default `16x16`) with passable tiles, walls (`#`), resource nodes (`R`), and spawn tiles.

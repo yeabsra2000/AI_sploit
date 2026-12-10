@@ -1,4 +1,4 @@
-"""Standalone policy worker for ArenaSynth's sandboxed runner.
+"""Standalone policy worker for AI Sploit's sandboxed runner.
 
 Launched as::
 
@@ -156,7 +156,7 @@ def _guard_imports() -> None:
     def guarded(name, globals=None, locals=None, fromlist=(), level=0):
         top = name.split(".")[0]
         if level != 0 or top not in ALLOWED_MODULES:
-            raise ImportError(f"import of {name!r} is blocked by ArenaSynth")
+            raise ImportError(f"import of {name!r} is blocked by AI Sploit")
         return real_import(name, globals, locals, fromlist, level)
 
     builtins.__import__ = guarded

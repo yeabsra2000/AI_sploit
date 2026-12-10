@@ -1,7 +1,7 @@
-# ArenaSynth — Master Project & Expansion Blueprint
+# AI Sploit — Master Project & Expansion Blueprint
 
 ## 1. Core Concept (v0.1)
-ArenaSynth is a deterministic 2D simulation arena and multi-model benchmarking harness.
+AI Sploit is a deterministic 2D simulation arena and multi-model benchmarking harness.
 Instead of calling LLMs on every tick:
 1. Each AI model is prompted once (`prompts/contender_prompt.md`) to write a standalone policy function: `decide(obs, meta) -> dict`.
 2. A local, deterministic simulation engine (`engine/`) steps the world forward using an explicit integer `seed`.

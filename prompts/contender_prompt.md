@@ -1,4 +1,4 @@
-﻿Write a single self-contained Python file defining `decide(obs, meta)` for ArenaSynth v0.1.
+﻿Write a single self-contained Python file defining `decide(obs, meta)` for AI Sploit v0.1.
 
 Rules:
 - Signature must be: `def decide(obs: dict, meta: dict) -> dict:`

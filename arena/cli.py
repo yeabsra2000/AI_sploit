@@ -1,4 +1,4 @@
-"""Command-line interface for ArenaSynth.
+"""Command-line interface for AI Sploit.
 
 Examples:
     python -m arena validate contenders/*.py
@@ -557,7 +557,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="arena",
-        description="Run deterministic ArenaSynth matches and tournaments.",
+        description="Run deterministic AI Sploit matches and tournaments.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

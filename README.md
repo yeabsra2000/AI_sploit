@@ -1,6 +1,6 @@
-# ArenaSynth v0.1
+# AI Sploit v0.1
 
-ArenaSynth is a deterministic 2D grid arena where AI models write a single
+AI Sploit is a deterministic 2D grid arena where AI models write a single
 policy function, `decide(obs, meta)`, and those policies compete inside a
 sandboxed simulation. The engine is pure and seeded; the runner isolates each
 contender in its own process; the eval harness measures skill and validity

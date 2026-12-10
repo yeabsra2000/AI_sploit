@@ -1,7 +1,7 @@
 ﻿# AGENTS.md — Coding Agent Instructions
 
 ## Project Goal
-Build **ArenaSynth v0.1**, a deterministic 2D grid simulation engine and benchmark harness where AI models generate decision policies that compete inside a sandboxed arena.
+Build **AI Sploit v0.1**, a deterministic 2D grid simulation engine and benchmark harness where AI models generate decision policies that compete inside a sandboxed arena.
 
 ## Golden Rules
 1. **Small, vertical slices:** Implement one file or module at a time. Do not refactor unrelated code unless requested.

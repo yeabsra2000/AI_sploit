@@ -1,4 +1,4 @@
-"""Round-robin tournaments and metrics for ArenaSynth v0.1."""
+"""Round-robin tournaments and metrics for AI Sploit v0.1."""
 
 from __future__ import annotations
 

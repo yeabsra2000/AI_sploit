@@ -1,4 +1,4 @@
-"""ArenaSynth sandboxed policy runner."""
+"""AI Sploit sandboxed policy runner."""
 
 from .sandbox import (
     DEFAULT_MEMORY_LIMIT_MB,

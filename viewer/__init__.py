@@ -1,4 +1,4 @@
-"""ArenaSynth replay export and viewer."""
+"""AI Sploit replay export and viewer."""
 
 from .replay import Replay, load_replay, record_match, save_replay
 

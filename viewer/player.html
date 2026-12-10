@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ArenaSynth Replay</title>
+<title>AI Sploit Replay</title>
 <style>
   :root {
     --bg: #060b16;
@@ -295,7 +295,7 @@
   }
 
   function loadReplay(data) {
-    if (!data || data.version !== 1) throw new Error("not an ArenaSynth v1 replay");
+    if (!data || data.version !== 1) throw new Error("not an AI Sploit v1 replay");
     if (!Array.isArray(data.frames) || data.frames.length === 0) throw new Error("replay has no frames");
     if (!Array.isArray(data.contenders) || data.contenders.length !== 2) throw new Error("replay has no contenders");
 

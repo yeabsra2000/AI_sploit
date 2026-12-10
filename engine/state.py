@@ -1,4 +1,4 @@
-"""Deterministic world state and map generation for ArenaSynth v0.1.
+"""Deterministic world state and map generation for AI Sploit v0.1.
 
 This module is pure: no file I/O, network access, subprocesses, or global
 mutable state. Every random choice is derived from an explicit integer seed.

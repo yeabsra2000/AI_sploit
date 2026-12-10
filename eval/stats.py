@@ -1,4 +1,4 @@
-"""Deterministic confidence intervals for ArenaSynth evaluation metrics.
+"""Deterministic confidence intervals for AI Sploit evaluation metrics.
 
 All helpers are seeded or closed-form, so a report built from the same match
 records always produces the same intervals. They describe uncertainty from the

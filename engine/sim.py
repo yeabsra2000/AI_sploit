@@ -1,4 +1,4 @@
-"""Deterministic tick resolution for ArenaSynth v0.1.
+"""Deterministic tick resolution for AI Sploit v0.1.
 
 Policy scripts implement ``decide(obs, meta) -> action``. This module
 validates their output, resolves all actions simultaneously, and advances

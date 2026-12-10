@@ -1,4 +1,4 @@
-"""Sandboxed subprocess policy execution for ArenaSynth v0.1.
+"""Sandboxed subprocess policy execution for AI Sploit v0.1.
 
 Each contender runs in its own long-lived Python worker process. The parent
 enforces a per-tick wall-clock timeout, validates every action with
@@ -195,7 +195,7 @@ class _LineReader:
 
 
 def validate_policy_source(source: str, filename: str = "<policy>") -> ast.Module:
-    """Validate policy source against the ArenaSynth contract.
+    """Validate policy source against the AI Sploit contract.
 
     Returns the parsed AST. Raises ``PolicyValidationError`` on syntax errors,
     disallowed imports, a missing/malformed ``decide`` signature, or use of
@@ -477,7 +477,7 @@ class SandboxedPolicy:
     def _start(self, meta: dict) -> bool:
         try:
             if self._temp_dir is None:
-                self._temp_dir = tempfile.TemporaryDirectory(prefix="arenasynth-policy-")
+                self._temp_dir = tempfile.TemporaryDirectory(prefix="ai-sploit-policy-")
             command = [
                 self.python_executable,
                 "-I",

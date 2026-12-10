@@ -1,4 +1,4 @@
-"""ArenaSynth deterministic engine package."""
+"""AI Sploit deterministic engine package."""
 
 from .sim import (
     MatchResult,
