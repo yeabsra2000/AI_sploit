@@ -134,6 +134,34 @@ def _champion_stats(stats: Iterable[ContenderStats]) -> ContenderStats:
     return (valid or ordered)[0]
 
 
+def _revision_accepted(
+    before: ContenderStats,
+    after: ContenderStats,
+    *,
+    require_improvement: bool = False,
+) -> bool:
+    """Return whether a revised contender may replace its previous version."""
+    if before.code_valid and not after.code_valid:
+        return False
+
+    before_key = _performance_key(before)
+    after_key = _performance_key(after)
+    if require_improvement:
+        return after_key < before_key
+    return after_key <= before_key
+
+
+def _stats_summary(stats: ContenderStats) -> dict:
+    return {
+        "win_rate": stats.win_rate,
+        "avg_score": stats.avg_score,
+        "avg_score_diff": stats.avg_score_diff,
+        "violations": stats.violations,
+        "clean_match_rate": stats.clean_match_rate,
+        "code_valid": stats.code_valid,
+    }
+
+
 def _match_result(match: MatchRecord, name: str) -> str:
     if match.winner is None:
         return "draw"
@@ -381,12 +409,15 @@ def run_evolution(
     leaderboard_path: str | os.PathLike[str] | None = None,
     report_dir: str | os.PathLike[str] | None = None,
     champion_path: str | os.PathLike[str] | None = None,
+    require_improvement: bool = False,
 ) -> EvolutionResult:
     """Evolve generated contenders over repeated fair tournaments."""
     if not isinstance(generations, int) or isinstance(generations, bool) or generations < 1:
         raise EvolutionError("generations must be a positive integer")
     if not isinstance(keep_top, int) or isinstance(keep_top, bool) or keep_top < 0:
         raise EvolutionError("keep_top must be a non-negative integer")
+    if not isinstance(require_improvement, bool):
+        raise EvolutionError("require_improvement must be a boolean")
     if not plan.contenders:
         raise EvolutionError("evolution needs at least one contender")
 
@@ -529,7 +560,7 @@ def run_evolution(
                     revisions.append(
                         {
                             "name": name,
-                            "status": "revised",
+                            "status": "candidate",
                             "strategy": entry.strategy,
                             "feedback_matches": feedback["matches_reviewed"],
                             "violations_reviewed": feedback["violations_observed"],
@@ -549,11 +580,62 @@ def run_evolution(
 
             try:
                 trial_report = run(trial_players)
+
+                revision_records = {record["name"]: record for record in revisions}
+                accepted_names = set(pending_sources)
+
+                # Backward elimination: reverting rejected contenders can change
+                # the result for retained revisions. Re-run after each revert
+                # and re-check until every remaining revision is non-regressing.
+                while accepted_names:
+                    rejected_now: set[str] = set()
+                    for name in sorted(accepted_names):
+                        before = current_report.stats[name]
+                        after = trial_report.stats[name]
+                        record = revision_records[name]
+                        record["before"] = _stats_summary(before)
+                        record["after_all_revisions"] = _stats_summary(after)
+
+                        if _revision_accepted(
+                            before,
+                            after,
+                            require_improvement=require_improvement,
+                        ):
+                            record["status"] = "revised"
+                            if _performance_key(after) < _performance_key(before):
+                                record["reason"] = "improved"
+                            elif _performance_key(after) == _performance_key(before):
+                                record["reason"] = "not_worse_equal"
+                            else:
+                                record["reason"] = "not_worse"
+                        else:
+                            rejected_now.add(name)
+                            record["status"] = "rejected"
+                            if before.code_valid and not after.code_valid:
+                                record["reason"] = "code_validity_regression"
+                            elif require_improvement:
+                                record["reason"] = "not_strictly_improved"
+                            else:
+                                record["reason"] = "score_regression"
+
+                    if not rejected_now:
+                        break
+
+                    for name in rejected_now:
+                        accepted_names.remove(name)
+                        trial_players = [
+                            player_by_name[name] if candidate.name == name else candidate
+                            for candidate in trial_players
+                        ]
+                    trial_report = run(trial_players)
             except Exception as exc:
                 if not plan.continue_on_error:
                     raise EvolutionError(
                         f"generation {generation} tournament failed: {exc}"
                     ) from exc
+                for record in revisions:
+                    record["status"] = "rejected"
+                    record["reason"] = "tournament_failed"
                 generation_failures.append(
                     {
                         "name": "*",
@@ -571,17 +653,18 @@ def run_evolution(
                 snapshots.append(current_snapshot)
                 continue
 
-            # Promote revisions only after the complete trial tournament ran.
+            # Promote only non-regressing revisions after complete trial runs.
             # Existing working versions remain in place on every failure above.
             promoted_paths: dict[str, Path] = {}
-            for name, revised_source in pending_sources.items():
+            for name in accepted_names:
+                revised_source = pending_sources[name]
                 destination = generated_paths.get(name, plan.out_dir / f"{name}.py")
                 _atomic_write_text(destination, revised_source, overwrite=True)
                 promoted_paths[name] = destination
 
             restored_players: list[Contender] = []
             for candidate in trial_players:
-                if candidate.name in pending_sources:
+                if candidate.name in accepted_names:
                     restored_players.append(
                         Contender(
                             name=candidate.name,
@@ -654,6 +737,7 @@ def run_evolution(
             **plan.to_dict(),
             "generations": generations,
             "keep_top": keep_top,
+            "require_improvement": require_improvement,
         },
         generations=tuple(snapshot.public for snapshot in snapshots),
         champion_name=best_name,

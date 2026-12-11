@@ -369,6 +369,7 @@ def test_evolve_cli_reports_champion_and_persists_outputs(
             "500",
             "--no-smoke",
             "--fail-fast",
+            "--require-improvement",
             "--force",
             "--out",
             str(report),
@@ -390,6 +391,7 @@ def test_evolve_cli_reports_champion_and_persists_outputs(
     assert output["champion_name"]
     assert output["champion_path"] == str(champion)
     assert output["leaderboard"] == str(board)
+    assert output["plan"]["require_improvement"] is True
     assert champion.is_file()
     assert json.loads(report.read_text(encoding="utf-8"))["champion_name"]
     assert (report_dir / "generation-000.json").is_file()

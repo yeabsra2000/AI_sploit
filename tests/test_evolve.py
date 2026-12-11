@@ -201,6 +201,26 @@ def test_champion_prefers_valid_contender() -> None:
     assert evolve_module._champion_stats([invalid_winner]).name == "invalid"
 
 
+def test_revision_acceptance_requires_not_worse_or_strict_improvement() -> None:
+    from arena.evolve import _revision_accepted
+
+    before = _stats("revise", win_rate=0.5, avg_score=2, avg_score_diff=1)
+    worse = _stats("revise", win_rate=0.25, avg_score=1, avg_score_diff=0)
+    equal = _stats("revise", win_rate=0.5, avg_score=2, avg_score_diff=1)
+    better = _stats("revise", win_rate=0.75, avg_score=3, avg_score_diff=2)
+
+    assert not _revision_accepted(before, worse)
+    assert _revision_accepted(before, equal)
+    assert _revision_accepted(before, better)
+    assert not _revision_accepted(before, equal, require_improvement=True)
+    assert _revision_accepted(before, better, require_improvement=True)
+
+    from dataclasses import replace
+
+    invalid = replace(better, static_valid=False, load_error="bad code")
+    assert not _revision_accepted(before, invalid)
+
+
 def _plan(tmp_path: Path, *, contenders=None) -> BenchmarkPlan:
     return BenchmarkPlan(
         contenders=contenders
@@ -218,6 +238,119 @@ def _plan(tmp_path: Path, *, contenders=None) -> BenchmarkPlan:
         confidence=0.95,
         bootstrap_iterations=1,
     )
+
+
+def test_valid_but_worse_revision_is_reverted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import arena.evolve as evolve_module
+
+    def synthetic_report(revise: ContenderStats) -> TournamentReport:
+        return TournamentReport(
+            seeds=(1,),
+            max_ticks=1,
+            timeout_ms=500,
+            matches=(),
+            stats={"revise": revise, "wait": _stats("wait")},
+            confidence=0.95,
+            bootstrap_iterations=1,
+        )
+
+    current_report = synthetic_report(
+        _stats("revise", win_rate=0.75, avg_score=3, avg_score_diff=2)
+    )
+    worse_report = synthetic_report(
+        _stats("revise", win_rate=0.25, avg_score=1, avg_score_diff=-1)
+    )
+    responses = [current_report, worse_report, current_report]
+
+    def fake_run(*args, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(evolve_module, "run_tournament", fake_run)
+    client = SequenceClient([VALID, REVISED])
+    generated = tmp_path / "generated" / "revise.py"
+
+    result = run_evolution(
+        _plan(tmp_path),
+        generations=2,
+        keep_top=0,
+        client_factory=lambda entry: client,
+    )
+
+    assert generated.read_text(encoding="utf-8") == VALID
+    assert responses == []
+    revision = next(
+        item
+        for item in result.generations[1].revisions
+        if item["name"] == "revise"
+    )
+    assert revision["status"] == "rejected"
+    assert revision["reason"] == "score_regression"
+    assert revision["before"]["win_rate"] == 0.75
+    assert revision["after_all_revisions"]["win_rate"] == 0.25
+    assert result.generations[1].report.stats["revise"].win_rate == 0.75
+
+
+def test_mixed_regressions_revert_only_rejected_revisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import arena.evolve as evolve_module
+    from dataclasses import replace
+
+    def synthetic_report(revise_stats, second_stats) -> TournamentReport:
+        return TournamentReport(
+            seeds=(1,),
+            max_ticks=1,
+            timeout_ms=500,
+            matches=(),
+            stats={
+                "revise": revise_stats,
+                "second": second_stats,
+                "wait": _stats("wait"),
+            },
+            confidence=0.95,
+            bootstrap_iterations=1,
+        )
+
+    current_revise = _stats("revise", win_rate=0.5, avg_score_diff=0)
+    current_second = _stats("second", win_rate=0.5, avg_score_diff=0)
+    better_revise = _stats("revise", win_rate=0.75, avg_score_diff=1)
+    worse_second = _stats("second", win_rate=0.25, avg_score_diff=-1)
+    current_report = synthetic_report(current_revise, current_second)
+    trial_report = synthetic_report(better_revise, worse_second)
+    final_report = synthetic_report(better_revise, current_second)
+    responses = [current_report, trial_report, final_report]
+
+    monkeypatch.setattr(
+        evolve_module, "run_tournament", lambda *args, **kwargs: responses.pop(0)
+    )
+
+    plan = replace(
+        _plan(tmp_path),
+        contenders=(
+            ContenderPlan("revise", strategy="improve"),
+            ContenderPlan("second", strategy="also try"),
+            ContenderPlan("wait", path=WAIT),
+        ),
+    )
+
+    client = SequenceClient([VALID, VALID, REVISED, REVISED])
+    result = run_evolution(
+        plan,
+        generations=2,
+        keep_top=0,
+        client_factory=lambda entry: client,
+    )
+
+    assert responses == []
+    generated = tmp_path / "generated"
+    assert (generated / "revise.py").read_text(encoding="utf-8") == REVISED
+    assert (generated / "second.py").read_text(encoding="utf-8") == VALID
+    revision_status = {
+        item["name"]: item["status"] for item in result.generations[1].revisions
+    }
+    assert revision_status == {"revise": "revised", "second": "rejected"}
 
 
 def test_valid_revision_is_installed_and_outputs_champion_reports(

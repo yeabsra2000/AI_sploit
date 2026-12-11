@@ -468,6 +468,7 @@ def _cmd_evolve(args: argparse.Namespace) -> int:
             leaderboard_path=args.leaderboard,
             report_dir=args.report_dir,
             champion_path=args.champion,
+            require_improvement=args.require_improvement,
         )
     except (GenerationError, PolicyValidationError, EvolutionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -488,7 +489,13 @@ def _cmd_evolve(args: argparse.Namespace) -> int:
             print(f"\nGeneration {generation.generation} | champion {generation.champion}")
             _print_report(generation.report)
             for revision in generation.revisions:
-                print(f"  revised {revision['name']}")
+                status = revision.get("status", "revised")
+                reason = revision.get("reason", "")
+                suffix = f" ({reason})" if reason else ""
+                if status == "rejected":
+                    print(f"  rejected {revision['name']}{suffix}")
+                else:
+                    print(f"  revised {revision['name']}{suffix}")
             for failure in generation.failures:
                 print(f"  FAILED  {failure['name']}: {failure['error']}")
 
@@ -758,6 +765,11 @@ def build_parser() -> argparse.ArgumentParser:
     evolve.add_argument("--leaderboard", type=Path, help="append every generation")
     evolve.add_argument("--no-smoke", action="store_true")
     evolve.add_argument("--fail-fast", action="store_true")
+    evolve.add_argument(
+        "--require-improvement",
+        action="store_true",
+        help="replace contenders only when ranking strictly improves",
+    )
     evolve.add_argument("--force", action="store_true", help="allow overwrites")
     evolve.add_argument("--json", action="store_true")
     evolve.add_argument("--strict", action="store_true")

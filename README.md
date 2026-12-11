@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All six roadmap steps are implemented. `python -m pytest` currently runs
-**175 tests**.
+**178 tests**.
 
 ## Layout
 
@@ -135,9 +135,16 @@ same contenders, seeds, maps, and tick limits. Generated contenders receive
 revision prompts containing current source, match results, score differentials,
 losses, opponents, and observed violations. A revision replaces the working
 version only after complete-file extraction, static validation, smoke testing
-when enabled, `require_clean` when enabled, and successful tournament
-participation. Invalid revisions, model errors, smoke-test failures, and
-tournament failures retain the last working policy. Existing `path` contenders
+when enabled, `require_clean` when enabled, successful tournament participation,
+and a **non-regression check** on identical matches. Revision performance is
+compared on win rate, average score differential, and average score; equal or
+better revisions are accepted. Valid previously `code_valid` policies cannot be
+replaced by invalid ones. Worse revisions are reverted and the tournament is
+re-run without them. Use `--require-improvement` to accept only strictly better
+ranking rather than equal-or-better.
+
+Invalid revisions, model errors, smoke-test failures, tournament failures, and
+score regressions retain the last working policy. Existing `path` contenders
 are fixed baselines and are not overwritten.
 
 ```bat
@@ -165,8 +172,9 @@ python -m arena evolve plan.json ^
 - `--report-dir` writes `generation-000.json`, `generation-001.json`, …
 - `--leaderboard` appends every generation under existing configuration
   fingerprints.
-- `--no-smoke`, `--fail-fast`, `--force`, `--json`, `--strict`, `--max-ticks`,
-  `--timeout-ms`, `--out-dir`, and `--seeds` are supported.
+- `--no-smoke`, `--fail-fast`, `--require-improvement`, `--force`, `--json`,
+  `--strict`, `--max-ticks`, `--timeout-ms`, `--out-dir`, and `--seeds` are
+  supported.
 - Revision failures are isolated per contender unless `continue_on_error` is
   `false` in plan JSON or `--fail-fast` is passed.
 - Champion prefers `code_valid` contenders; among them, ranking is win rate,
