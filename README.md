@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All six roadmap steps are implemented. `python -m pytest` currently runs
-**164 tests**.
+**175 tests**.
 
 ## Layout
 
@@ -127,6 +127,73 @@ configuration fingerprint grouping as `tournament`); `--seeds 1-20`,
 `--max-ticks`, `--timeout-ms`, `--no-smoke`, `--fail-fast`, `--json`, and
 `--strict` override or extend plan settings. `python -m arena leaderboard
 leaderboard.json` shows standings.
+
+## Evolutionary contender improvement
+
+`evolve` reuses a batch-benchmark plan and runs repeated tournaments on the
+same contenders, seeds, maps, and tick limits. Generated contenders receive
+revision prompts containing current source, match results, score differentials,
+losses, opponents, and observed violations. A revision replaces the working
+version only after complete-file extraction, static validation, smoke testing
+when enabled, `require_clean` when enabled, and successful tournament
+participation. Invalid revisions, model errors, smoke-test failures, and
+tournament failures retain the last working policy. Existing `path` contenders
+are fixed baselines and are not overwritten.
+
+```bat
+python -m arena evolve plan.json --generations 3 --keep-top 1 --out-dir contenders/generated
+```
+
+Add outputs:
+
+```bat
+python -m arena evolve plan.json ^
+  --generations 3 ^
+  --seeds 1-20 ^
+  --report-dir reports/evolution ^
+  --out reports/evolution.json ^
+  --champion contenders/champion.py ^
+  --leaderboard leaderboard.json
+```
+
+- `--generations` includes generation zero: `1` runs only the initial
+  tournament; `3` runs initial + two revision rounds.
+- `--keep-top N` leaves the top N currently ranked generated contenders
+  unchanged in a round. Revision failures also retain current working policies.
+- `--champion PATH` writes the best validated policy across all generations;
+  overwriting an existing file requires `--force`.
+- `--report-dir` writes `generation-000.json`, `generation-001.json`, …
+- `--leaderboard` appends every generation under existing configuration
+  fingerprints.
+- `--no-smoke`, `--fail-fast`, `--force`, `--json`, `--strict`, `--max-ticks`,
+  `--timeout-ms`, `--out-dir`, and `--seeds` are supported.
+- Revision failures are isolated per contender unless `continue_on_error` is
+  `false` in plan JSON or `--fail-fast` is passed.
+- Champion prefers `code_valid` contenders; among them, ranking is win rate,
+  average score differential, average score, then name, all deterministic.
+  Invalid contenders are considered only if no valid champion exists.
+  Same-contender, same-seed comparisons are fair.
+- `--out` writes full machine-readable evolution output.
+
+Generated contenders use `strategy`, optional per-contender `model`, plan-level
+`model`, `base_url`, `out_dir`, `opponent`, `smoke`, `smoke_seed`,
+`smoke_max_ticks`, `require_clean`, and `force`. Model-generated revisions need
+`ARENA_API_KEY` and `model` or `ARENA_MODEL`, plus an OpenAI-compatible
+`base_url` if required. Programmatic callers can inject `client_factory`.
+
+```json
+{
+  "contenders": [
+    {"name": "gather", "path": "contenders/greedy_gatherer.py"},
+    {"name": "adaptive", "strategy": "adapt to losses", "model": "my-model"}
+  ],
+  "seeds": [1, 2, 3],
+  "max_ticks": 100,
+  "out_dir": "contenders/generated",
+  "smoke": true,
+  "continue_on_error": true
+}
+```
 
 ## Run a tournament
 

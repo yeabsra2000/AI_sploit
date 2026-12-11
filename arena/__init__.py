@@ -9,6 +9,14 @@ from .benchmark import (
     run_benchmark,
 )
 from .cli import build_parser, main, parse_seeds
+from .evolve import (
+    EvolutionError,
+    EvolutionGeneration,
+    EvolutionResult,
+    build_revision_messages,
+    contender_feedback,
+    run_evolution,
+)
 from .generate import (
     GenerationError,
     GenerationResult,
@@ -25,11 +33,16 @@ __all__ = [
     "BenchmarkPlan",
     "BenchmarkResult",
     "ContenderPlan",
+    "EvolutionError",
+    "EvolutionGeneration",
+    "EvolutionResult",
     "GenerationError",
     "GenerationResult",
     "OpenAICompatibleClient",
     "build_parser",
     "build_prompt",
+    "build_revision_messages",
+    "contender_feedback",
     "extract_policy",
     "generate_contender",
     "install_policy",
@@ -37,5 +50,6 @@ __all__ = [
     "main",
     "parse_seeds",
     "run_benchmark",
+    "run_evolution",
     "sanitize_name",
 ]

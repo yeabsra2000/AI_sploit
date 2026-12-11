@@ -326,3 +326,71 @@ def test_benchmark_runs_plan_and_overrides_seeds(
     assert len(data["generations"]) == 2
     assert len(data["report"]["matches"]) == 4
     assert len(Leaderboard.load_or_new(board).entries) == 1
+
+
+def test_evolve_cli_reports_champion_and_persists_outputs(
+    capsys, tmp_path: Path
+) -> None:
+    plan = tmp_path / "evolve-plan.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "contenders": [
+                    {"name": "gather", "path": str(GATHER)},
+                    {"name": "wait", "path": str(WAIT)},
+                ],
+                "seeds": [1],
+                "max_ticks": 1,
+                "out_dir": str(tmp_path / "generated"),
+                "bootstrap_iterations": 1,
+                "force": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = tmp_path / "evolve-report.json"
+    report_dir = tmp_path / "generation-reports"
+    champion = tmp_path / "champion.py"
+    board = tmp_path / "evolution-leaderboard.json"
+
+    code = main(
+        [
+            "evolve",
+            str(plan),
+            "--generations",
+            "1",
+            "--keep-top",
+            "0",
+            "--seeds",
+            "2-3",
+            "--max-ticks",
+            "1",
+            "--timeout-ms",
+            "500",
+            "--no-smoke",
+            "--fail-fast",
+            "--force",
+            "--out",
+            str(report),
+            "--report-dir",
+            str(report_dir),
+            "--champion",
+            str(champion),
+            "--leaderboard",
+            str(board),
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    output = json.loads(capsys.readouterr().out)
+    assert len(output["generations"]) == 1
+    assert len(output["generations"][0]["report"]["matches"]) == 4
+    assert output["generations"][0]["report"]["seeds"] == [2, 3]
+    assert output["champion_name"]
+    assert output["champion_path"] == str(champion)
+    assert output["leaderboard"] == str(board)
+    assert champion.is_file()
+    assert json.loads(report.read_text(encoding="utf-8"))["champion_name"]
+    assert (report_dir / "generation-000.json").is_file()
+    assert len(Leaderboard.load_or_new(board).entries) == 1

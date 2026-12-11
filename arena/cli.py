@@ -6,6 +6,7 @@ Examples:
     python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
     python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena leaderboard leaderboard.json
+    python -m arena evolve plan.json --generations 3 --leaderboard leaderboard.json
     python -m arena generate my_bot --prompt-only
     python -m arena generate my_bot --from my_policy.py
 """
@@ -36,6 +37,7 @@ from runner import (
 )
 from viewer import record_match, save_replay
 from .benchmark import load_plan, run_benchmark
+from .evolve import EvolutionError, run_evolution
 from .generate import (
     DEFAULT_OPPONENT,
     DEFAULT_OUT_DIR,
@@ -111,6 +113,13 @@ def _positive_int(text: str) -> int:
     value = int(text)
     if value <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
+
+
+def _nonnegative_int(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
     return value
 
 
@@ -430,6 +439,92 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_evolve(args: argparse.Namespace) -> int:
+    plan = load_plan(args.plan)
+
+    updates: dict = {}
+    if args.seeds is not None:
+        updates["seeds"] = tuple(parse_seeds(args.seeds))
+    if args.max_ticks is not None:
+        updates["max_ticks"] = args.max_ticks
+    if args.timeout_ms is not None:
+        updates["timeout_ms"] = args.timeout_ms
+    if args.out_dir is not None:
+        updates["out_dir"] = args.out_dir
+    if args.no_smoke:
+        updates["smoke"] = False
+    if args.fail_fast:
+        updates["continue_on_error"] = False
+    if args.force:
+        updates["force"] = True
+    if updates:
+        plan = replace(plan, **updates)
+
+    try:
+        result = run_evolution(
+            plan,
+            generations=args.generations,
+            keep_top=args.keep_top,
+            leaderboard_path=args.leaderboard,
+            report_dir=args.report_dir,
+            champion_path=args.champion,
+        )
+    except (GenerationError, PolicyValidationError, EvolutionError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.out is not None:
+        saved = Path(args.out)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(
+            json.dumps(result.to_dict(), indent=2),
+            encoding="utf-8",
+        )
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        for generation in result.generations:
+            print(f"\nGeneration {generation.generation} | champion {generation.champion}")
+            _print_report(generation.report)
+            for revision in generation.revisions:
+                print(f"  revised {revision['name']}")
+            for failure in generation.failures:
+                print(f"  FAILED  {failure['name']}: {failure['error']}")
+
+        print(
+            f"\nchampion {result.champion_name} "
+            f"(generation {result.champion_generation})"
+        )
+        print(
+            f"champion score {result.champion.avg_score:.1f} | "
+            f"win rate {result.champion.win_rate:.0%} | "
+            f"diff {result.champion.avg_score_diff:+.1f} | "
+            f"violations {result.champion.violations}"
+        )
+        if args.out is not None:
+            print(f"report: {args.out}")
+        if result.champion_path is not None:
+            print(f"champion policy: {result.champion_path}")
+        if result.leaderboard is not None:
+            print(f"leaderboard: {result.leaderboard}")
+
+    if args.strict:
+        dirty = any(
+            record.violations
+            for generation in result.generations
+            for record in generation.report.matches
+        )
+        invalid = any(
+            not stats.code_valid
+            for generation in result.generations
+            for stats in generation.report.stats.values()
+        )
+        if result.failures or dirty or invalid:
+            return 1
+    return 0
+
+
 def _cmd_generate(args: argparse.Namespace) -> int:
     if args.prompt_only:
         print(build_prompt(args.name, args.strategy))
@@ -640,6 +735,33 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--json", action="store_true")
     benchmark.add_argument("--strict", action="store_true")
     benchmark.set_defaults(func=_cmd_benchmark)
+
+    evolve = subparsers.add_parser(
+        "evolve",
+        help="iteratively revise generated contenders from tournament feedback",
+    )
+    evolve.add_argument("plan", type=Path, help="benchmark plan JSON")
+    evolve.add_argument("--generations", type=_positive_int, default=3)
+    evolve.add_argument(
+        "--keep-top",
+        type=_nonnegative_int,
+        default=1,
+        help="number of current generated contenders left unchanged each round",
+    )
+    evolve.add_argument("--seeds", help="override plan seeds, e.g. 1-20")
+    evolve.add_argument("--max-ticks", type=_positive_int)
+    evolve.add_argument("--timeout-ms", type=_positive_int)
+    evolve.add_argument("--out-dir", type=Path, help="generated policy directory")
+    evolve.add_argument("--report-dir", type=Path, help="per-generation JSON reports")
+    evolve.add_argument("--out", type=Path, help="write full evolution JSON")
+    evolve.add_argument("--champion", type=Path, help="write champion policy here")
+    evolve.add_argument("--leaderboard", type=Path, help="append every generation")
+    evolve.add_argument("--no-smoke", action="store_true")
+    evolve.add_argument("--fail-fast", action="store_true")
+    evolve.add_argument("--force", action="store_true", help="allow overwrites")
+    evolve.add_argument("--json", action="store_true")
+    evolve.add_argument("--strict", action="store_true")
+    evolve.set_defaults(func=_cmd_evolve)
 
     generate = subparsers.add_parser(
         "generate", help="generate, validate, and install a contender"
