@@ -27,6 +27,7 @@ def config_fingerprint(
     timeout_ms: int,
     confidence: float = 0.95,
     bootstrap_iterations: int = 2000,
+    shift_interval: int = 0,
 ) -> str:
     """Stable short hash of a tournament configuration."""
     payload = {
@@ -37,6 +38,8 @@ def config_fingerprint(
         "confidence": float(confidence),
         "bootstrap_iterations": int(bootstrap_iterations),
     }
+    if shift_interval:
+        payload["shift_interval"] = int(shift_interval)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -123,6 +126,7 @@ class Leaderboard:
     def add_report(self, report) -> LeaderboardEntry:
         """Append a ``TournamentReport`` and return the stored entry."""
         names = sorted(report.stats)
+        shift_interval = int(getattr(report, "shift_interval", 0))
         config = {
             "contenders": names,
             "seeds": list(report.seeds),
@@ -130,6 +134,7 @@ class Leaderboard:
             "timeout_ms": int(report.timeout_ms),
             "confidence": float(report.confidence),
             "bootstrap_iterations": int(report.bootstrap_iterations),
+            "shift_interval": shift_interval,
         }
         fingerprint = config_fingerprint(
             names,
@@ -138,6 +143,7 @@ class Leaderboard:
             timeout_ms=report.timeout_ms,
             confidence=report.confidence,
             bootstrap_iterations=report.bootstrap_iterations,
+            shift_interval=shift_interval,
         )
         entry = LeaderboardEntry(
             config_hash=fingerprint,

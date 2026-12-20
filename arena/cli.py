@@ -6,6 +6,7 @@ Examples:
     python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
     python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena watch contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+    python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena view replays/match-7.json --gif replays/match-7.gif
     python -m arena highlights reports/run.json --top 5 --gif --open
     python -m arena leaderboard leaderboard.json
@@ -49,6 +50,14 @@ from viewer import (
 from .benchmark import load_plan, run_benchmark
 from .evolve import EvolutionError, run_evolution
 from .highlights import SORT_CHOICES, HighlightError, build_highlight_reel
+from .spectate import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    DEFAULT_TICK_MS,
+    SpectateError,
+    SpectatorSession,
+    serve_spectator,
+)
 from .generate import (
     DEFAULT_OPPONENT,
     DEFAULT_OUT_DIR,
@@ -134,6 +143,13 @@ def _nonnegative_int(text: str) -> int:
     return value
 
 
+def _nonnegative_float(text: str) -> float:
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return value
+
+
 def _add_match_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-ticks", type=_positive_int, default=200)
     parser.add_argument(
@@ -141,6 +157,12 @@ def _add_match_options(parser: argparse.ArgumentParser) -> None:
         type=_positive_int,
         default=DEFAULT_TIMEOUT_MS,
         help="per-tick policy timeout in milliseconds",
+    )
+    parser.add_argument(
+        "--shift-interval",
+        type=_nonnegative_int,
+        default=0,
+        help="ticks between rule shifts (0 disables rule shifts)",
     )
 
 
@@ -217,6 +239,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         seed=args.seed,
         max_ticks=args.max_ticks,
         timeout_ms=args.timeout_ms,
+        shift_interval=args.shift_interval,
     )
 
     if args.json:
@@ -305,6 +328,7 @@ def _cmd_tournament(args: argparse.Namespace) -> int:
         bootstrap_iterations=args.bootstrap_iterations,
         bootstrap_seed=args.bootstrap_seed,
         score_margin=args.score_margin,
+        shift_interval=args.shift_interval,
     )
 
     saved: Path | None = None
@@ -348,6 +372,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         names=names,
         max_ticks=args.max_ticks,
         timeout_ms=args.timeout_ms,
+        shift_interval=args.shift_interval,
     )
 
     destination = Path(args.out or f"replays/match-{args.seed}.json")
@@ -440,6 +465,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         names=names,
         max_ticks=args.max_ticks,
         timeout_ms=args.timeout_ms,
+        shift_interval=args.shift_interval,
     )
 
     saved, exported_gif = _export_viewer_outputs(
@@ -449,6 +475,63 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     )
     opened = False if args.no_open else _open_replay_in_browser(saved)
     _report_viewer_outputs(args, replay, saved, exported_gif, opened)
+
+    if args.strict and replay.violations:
+        return 1
+    return 0
+
+
+def _cmd_spectate(args: argparse.Namespace) -> int:
+    players = _match_args_to_players(args.first, args.second, args.names)
+    _require_files(_paths(players))
+    names = None if args.names is None else list(args.names)
+    try:
+        replay = record_match(
+            args.seed,
+            _paths(players),
+            names=names,
+            max_ticks=args.max_ticks,
+            timeout_ms=args.timeout_ms,
+            shift_interval=args.shift_interval,
+        )
+        session = SpectatorSession(replay, tick_ms=args.tick_ms)
+
+        def announce(url: str) -> None:
+            if not args.json:
+                print(f"spectating: {url}")
+                if args.duration is not None:
+                    print(f"stopping after {args.duration:g}s")
+                else:
+                    print("press Ctrl+C to stop")
+
+        result = serve_spectator(
+            session,
+            host=args.host,
+            port=args.port,
+            open_browser=not args.no_open,
+            duration=args.duration,
+            on_ready=announce,
+        )
+    except (SpectateError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    result.update(
+        {
+            "seed": replay.seed,
+            "winner": replay.winner,
+            "violations": len(replay.violations),
+        }
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        if result["opened"]:
+            print("opened in your browser")
+        elif args.no_open:
+            print("browser not opened (--no-open)")
+        else:
+            print(f"open this URL in your browser: {result['url']}")
 
     if args.strict and replay.violations:
         return 1
@@ -602,6 +685,8 @@ def _cmd_evolve(args: argparse.Namespace) -> int:
         updates["max_ticks"] = args.max_ticks
     if args.timeout_ms is not None:
         updates["timeout_ms"] = args.timeout_ms
+    if args.shift_interval is not None:
+        updates["shift_interval"] = args.shift_interval
     if args.out_dir is not None:
         updates["out_dir"] = args.out_dir
     if args.no_smoke:
@@ -724,6 +809,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
             opponent=args.opponent,
             max_ticks=args.max_ticks,
             timeout_ms=args.timeout_ms,
+            shift_interval=args.shift_interval,
             run_smoke=not args.no_smoke,
             require_clean=args.require_clean,
         )
@@ -756,6 +842,8 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
         updates["max_ticks"] = args.max_ticks
     if args.timeout_ms is not None:
         updates["timeout_ms"] = args.timeout_ms
+    if args.shift_interval is not None:
+        updates["shift_interval"] = args.shift_interval
     if args.no_smoke:
         updates["smoke"] = False
     if args.fail_fast:
@@ -893,6 +981,38 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--json", action="store_true")
     view.set_defaults(func=_cmd_view)
 
+    spectate = subparsers.add_parser(
+        "spectate",
+        help="serve a live match viewer over a local web server",
+    )
+    spectate.add_argument("first", type=Path)
+    spectate.add_argument("second", type=Path)
+    spectate.add_argument("--seed", type=int, required=True)
+    spectate.add_argument("--names", nargs=2, metavar=("NAME0", "NAME1"))
+    spectate.add_argument("--host", default=DEFAULT_HOST)
+    spectate.add_argument(
+        "--port",
+        type=_nonnegative_int,
+        default=DEFAULT_PORT,
+        help="local port (0 picks a free port)",
+    )
+    spectate.add_argument(
+        "--tick-ms",
+        type=_positive_int,
+        default=DEFAULT_TICK_MS,
+        help="milliseconds between ticks at 1x speed",
+    )
+    spectate.add_argument(
+        "--duration",
+        type=_nonnegative_float,
+        help="stop automatically after this many seconds",
+    )
+    spectate.add_argument("--no-open", action="store_true")
+    spectate.add_argument("--json", action="store_true")
+    spectate.add_argument("--strict", action="store_true")
+    _add_match_options(spectate)
+    spectate.set_defaults(func=_cmd_spectate)
+
     highlights = subparsers.add_parser(
         "highlights", help="export replay reels from a saved tournament report"
     )
@@ -944,6 +1064,11 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--seeds", help="override plan seeds, e.g. 1-20")
     benchmark.add_argument("--max-ticks", type=_positive_int)
     benchmark.add_argument("--timeout-ms", type=_positive_int)
+    benchmark.add_argument(
+        "--shift-interval",
+        type=_nonnegative_int,
+        help="override plan rule-shift interval (0 disables shifts)",
+    )
     benchmark.add_argument("--out", type=Path, help="write the full result JSON")
     benchmark.add_argument(
         "--leaderboard", type=Path, help="append the tournament to this file"
@@ -973,6 +1098,11 @@ def build_parser() -> argparse.ArgumentParser:
     evolve.add_argument("--seeds", help="override plan seeds, e.g. 1-20")
     evolve.add_argument("--max-ticks", type=_positive_int)
     evolve.add_argument("--timeout-ms", type=_positive_int)
+    evolve.add_argument(
+        "--shift-interval",
+        type=_nonnegative_int,
+        help="override plan rule-shift interval (0 disables shifts)",
+    )
     evolve.add_argument("--out-dir", type=Path, help="generated policy directory")
     evolve.add_argument("--report-dir", type=Path, help="per-generation JSON reports")
     evolve.add_argument("--out", type=Path, help="write full evolution JSON")
@@ -1015,6 +1145,12 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("--max-ticks", type=_positive_int, default=60)
     generate.add_argument(
         "--timeout-ms", type=_positive_int, default=DEFAULT_TIMEOUT_MS
+    )
+    generate.add_argument(
+        "--shift-interval",
+        type=_nonnegative_int,
+        default=0,
+        help="ticks between rule shifts in the smoke match (0 disables shifts)",
     )
     generate.add_argument("--no-smoke", action="store_true")
     generate.add_argument(

@@ -203,6 +203,64 @@ def test_record_writes_replay(capsys, tmp_path: Path) -> None:
     assert replay.contenders == ("gather_bot", "wait_bot")
 
 
+def test_record_passes_shift_interval(capsys, tmp_path: Path) -> None:
+    destination = tmp_path / "shift.json"
+    code = main(
+        [
+            "record",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "2",
+            "--max-ticks",
+            "3",
+            "--shift-interval",
+            "1",
+            "--out",
+            str(destination),
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+
+    replay = load_replay(destination)
+    assert replay.shift_interval == 1
+    assert replay.frames[-1]["shift_interval"] == 1
+
+
+def test_spectate_cli_serves_live_frames(capsys) -> None:
+    code = main(
+        [
+            "spectate",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "2",
+            "--max-ticks",
+            "1",
+            "--shift-interval",
+            "1",
+            "--port",
+            "0",
+            "--tick-ms",
+            "10",
+            "--duration",
+            "0.05",
+            "--no-open",
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["url"].startswith("http://127.0.0.1:")
+    assert payload["port"] > 0
+    assert payload["seed"] == 2
+    assert payload["frames"] == 2
+    assert payload["opened"] is False
+    assert payload["violations"] == 0
+
+
 def test_watch_writes_standalone_replay_and_opens_it(
     monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
 ) -> None:

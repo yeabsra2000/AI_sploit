@@ -40,6 +40,7 @@ Observation and metadata contract:
 obs = {
   "tick": int, "agent_id": int, "vision_radius": int,
   "arena": {"width": int, "height": int},
+  "rule": str, "rule_effects": dict, "shift_interval": int,
   "self": {"id", "x", "y", "health", "energy", "score", "alive"},
   "grid": {
     "x0": int, "y0": int, "width": int, "height": int,
@@ -52,8 +53,11 @@ obs = {
 meta = {
   "tick": int, "max_ticks": int, "seed": int, "agent_id": int,
   "arena": {"width": int, "height": int}, "vision_radius": int,
+  "active_rule": str, "shift_interval": int, "rule_effects": dict,
 }
 
+Rules may shift mid-match (standard, gold_rush, frenzy, famine, bloom). Use
+obs["rule"] or meta["active_rule"] and rule_effects to adapt.
 The grid window may be smaller than the arena. Coordinates are absolute.
 Agents and resources are only present when visible. Never index outside the
 grid rows. Return plain dicts, never custom classes.
@@ -277,6 +281,7 @@ def smoke_test(
     seed: int = 1,
     max_ticks: int = 60,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    shift_interval: int = 0,
 ) -> dict:
     opponent_path = Path(opponent)
     if not opponent_path.is_file():
@@ -293,6 +298,7 @@ def smoke_test(
         seed=seed,
         max_ticks=max_ticks,
         timeout_ms=timeout_ms,
+        shift_interval=shift_interval,
     )
     return record.to_dict()
 
@@ -309,6 +315,7 @@ def generate_contender(
     opponent: str | os.PathLike[str] = DEFAULT_OPPONENT,
     max_ticks: int = 60,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    shift_interval: int = 0,
     run_smoke: bool = True,
     require_clean: bool = False,
 ) -> GenerationResult:
@@ -347,6 +354,7 @@ def generate_contender(
                 seed=seed,
                 max_ticks=max_ticks,
                 timeout_ms=timeout_ms,
+                shift_interval=shift_interval,
             )
         finally:
             temporary_path.unlink(missing_ok=True)

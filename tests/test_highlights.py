@@ -142,6 +142,23 @@ def test_build_highlight_reel_exports_viewer_gallery_and_json(tmp_path: Path) ->
         assert replay.contenders == (entry.agent0, entry.agent1)
 
 
+def test_build_highlight_reel_preserves_shift_interval(tmp_path: Path) -> None:
+    report = run_tournament([GATHER, WAIT], [2], max_ticks=4, shift_interval=1)
+    report_path = tmp_path / "shift-report.json"
+    report_path.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+
+    result = build_highlight_reel(
+        report_path,
+        out_dir=tmp_path / "shift-reel",
+        top=1,
+        sort="chronological",
+    )
+
+    replay = load_replay(result.entries[0].replay_path)
+    assert replay.shift_interval == 1
+    assert replay.frames[-1]["shift_interval"] == 1
+
+
 def test_build_highlight_reel_marks_stale_when_report_differs(tmp_path: Path) -> None:
     report_path, report = _saved_report(tmp_path)
     data = report.to_dict()

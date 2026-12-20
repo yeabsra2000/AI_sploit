@@ -20,3 +20,15 @@ Every generated model script must define:
   - `{"type": "attack", "dir": "N" | "S" | "E" | "W"}`
   - `{"type": "wait"}`
 - Allowed imports: standard library safe math/data modules only (`math`, `random`, `heapq`, `collections`). No network, OS, file, or subprocess access.
+
+## Rule Shifts (optional)
+- Matches may set `shift_interval` (default `0`, disabled). When `N > 0`, the
+  active rule is derived from `seed` and `tick // N`; segment `0` is always
+  `standard`, and consecutive segments never repeat a rule.
+- Rules: `standard`, `gold_rush` (gather score `3x`), `frenzy` (attack damage
+  `4`), `famine` (gather drains `2` resource units), `bloom` (entering the rule
+  sprouts `3` resources with `5` units each on free floor tiles).
+- Rule selection and bloom placement are fully deterministic from `seed`.
+- Observations expose `rule`, `rule_effects`, and `shift_interval`; metadata
+  exposes `active_rule`, `shift_interval`, and `rule_effects`. Replay frames
+  record `active_rule` and `shift_interval`.

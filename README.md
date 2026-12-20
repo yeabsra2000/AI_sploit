@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All six roadmap steps are implemented. `python -m pytest` currently runs
-**191 tests**.
+**216 tests**.
 
 ## Layout
 
@@ -18,8 +18,8 @@ All six roadmap steps are implemented. `python -m pytest` currently runs
 | `contenders/` | Baseline policies: random, greedy gatherer, aggressive |
 | `eval/` | Round-robin tournament, confidence intervals, leaderboard, metrics |
 | `viewer/` | Replay JSON, standalone HTML, GIF export, and self-contained browser player |
-| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks, evolution, highlights |
-| `tests/` | Engine, runner, contender, eval, CLI, replay, benchmark, evolve, and highlight tests |
+| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks, evolution, highlights, live spectating |
+| `tests/` | Engine, runner, contender, eval, CLI, replay, benchmark, evolve, highlight, and spectate tests |
 | `prompts/` | Prompt template for generating new contender policies |
 | `AGENTS.md` / `SPEC.md` / `ROADMAP.md` | Project rules, contract, checklist |
 
@@ -41,11 +41,13 @@ python -m arena validate contenders/*.py
 python -m arena run contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
 python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 python -m arena leaderboard leaderboard.json
 ```
 
 Add `--json` to any command for machine-readable output. `--strict` makes
-`run`, `tournament`, and `record` exit with status 1 if any violation occurred.
+`run`, `tournament`, `record`, `watch`, and `spectate` exit with status 1 if
+any violation occurred.
 
 ## Generate a contender
 
@@ -309,6 +311,49 @@ Use `--sort closest|high|upsets|chronological` and `--top N` (`0` selects all).
 generation. If a policy file changed after the report was written, the replay
 still runs and the gallery marks it **policy changed since report**.
 
+## Live spectating
+
+Serve a match in your browser over a local HTTP server:
+
+```bat
+python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+```
+
+`spectate` records the deterministic match once, then streams frames one tick
+at a time from `http://127.0.0.1:8765/` to a self-contained browser page. Press
+Ctrl+C to stop the server. Options:
+
+- `--port N` - local port (`0` picks a free port), default `8765`
+- `--host HOST` - bind address, default `127.0.0.1`
+- `--tick-ms N` - milliseconds between ticks at 1x speed, default `200`
+- `--duration SECONDS` - stop automatically after a fixed time
+- `--no-open` - do not launch the browser
+- `--shift-interval N` - enable rule shifts in the live match
+- `--json` - print the server metadata as JSON after shutdown
+
+The page has play/pause, tick stepping, a timeline slider, speed control, and a
+live rule badge. Frames are served from `/api/frame?index=N` and metadata from
+`/api/meta`; the full replay is available at `/api/replay`.
+
+## Rule-shift rounds
+
+Pass `--shift-interval N` to `run`, `tournament`, `record`, `watch`,
+`spectate`, `benchmark`, or `evolve` to make rules change every `N` ticks.
+`0` (the default) disables shifts. Segment `0` is always `standard`; later
+segments are chosen deterministically from the match seed and never repeat the
+previous rule:
+
+- `standard` - normal rules (`+1` score/energy per gather, `2` attack damage)
+- `gold_rush` - gathering scores `3x`
+- `frenzy` - attacks deal `4` damage
+- `famine` - gathering drains `2` resource units per gather
+- `bloom` - entering the rule sprouts `3` fresh resources (`5` units each)
+
+Rules are exposed to policies as `obs["rule"]`, `obs["rule_effects"]`, and
+`meta["active_rule"]`/`meta["shift_interval"]`, and each replay frame records
+`active_rule`. Benchmark and evolution plans accept a `shift_interval` field.
+Highlights replay a report with the report's `shift_interval`.
+
 ## Policy contract
 
 ```python
@@ -331,6 +376,7 @@ Observation shape:
 obs = {
   "tick", "agent_id", "vision_radius",
   "arena": {"width", "height"},
+  "rule", "rule_effects", "shift_interval",
   "self": {"id", "x", "y", "health", "energy", "score", "alive"},
   "grid": {"x0", "y0", "width", "height", "rows"},   # terrain window only
   "agents": [{"id", "x", "y", "health", "energy", "score"}],  # visible only
@@ -339,8 +385,8 @@ obs = {
 ```
 
 Metadata includes `tick`, `max_ticks`, `seed`, `agent_id`, arena dimensions,
-and `vision_radius`. Policies should derive any randomness from `meta["seed"]`
-and `meta["tick"]`.
+`vision_radius`, `active_rule`, `shift_interval`, and `rule_effects`. Policies
+should derive any randomness from `meta["seed"]` and `meta["tick"]`.
 
 Any invalid schema, illegal move, exception, timeout, or missing policy is
 replaced with `{"type": "wait"}` and recorded as a violation.
@@ -374,6 +420,10 @@ replaced with `{"type": "wait"}` and recorded as a violation.
 - 12 resource nodes with 5 units each.
 - Health and energy start at 10.
 - Gather: +1 score and +1 energy. Attack: 2 damage, 1 energy.
+- With `--shift-interval N`, rules rotate through `gold_rush` (3x gather
+  score), `frenzy` (4 attack damage), `famine` (2 resource drained per gather),
+  and `bloom` (3 fresh resources at rule start). Rule choice is derived only
+  from `seed` and the segment index.
 - Resources are passable. Gather takes from the tile under the agent, then
   N/S/E/W.
 - Moving into a wall, outside the arena, or a tile occupied at the start of the

@@ -29,6 +29,11 @@ DEFAULT_RESOURCE_COUNT = 12
 START_HEALTH = 10
 START_ENERGY = 10
 RESOURCE_START_AMOUNT = 5
+BLOOM_RESOURCE_COUNT = 3
+DEFAULT_SHIFT_INTERVAL = 0
+
+# Rule shifts rotate through these; segment 0 is always "standard".
+SHIFT_RULES = ("standard", "gold_rush", "frenzy", "famine", "bloom")
 
 # Resolution rules shared by the engine and the tests.
 GATHER_YIELD = 1
@@ -47,6 +52,67 @@ def derive_seed(seed: int, *parts: int) -> int:
     for part in parts:
         value = (value * 1_000_003 + (int(part) & _MASK64)) & _MASK64
     return value
+
+
+def rule_for_segment(seed: int, segment: int) -> str:
+    """Return the active rule for a rule-shift segment.
+
+    Segment ``0`` is always ``"standard"``. Later segments choose
+    deterministically from ``SHIFT_RULES`` and never repeat the previous rule.
+    """
+    if segment <= 0:
+        return "standard"
+    previous = "standard"
+    for index in range(1, segment + 1):
+        choices = [rule for rule in SHIFT_RULES if rule != previous]
+        rng = random.Random(derive_seed(seed, 41, index))
+        previous = choices[rng.randrange(len(choices))]
+    return previous
+
+
+@dataclass(frozen=True)
+class RuleEffects:
+    """Concrete modifiers applied while a rule is active."""
+
+    gather_yield: int = GATHER_YIELD
+    gather_score: int = GATHER_SCORE
+    gather_energy: int = GATHER_ENERGY
+    gather_drain: int = GATHER_YIELD
+    attack_damage: int = ATTACK_DAMAGE
+    attack_cost: int = ATTACK_COST
+    bloom_resources: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "gather_yield": self.gather_yield,
+            "gather_score": self.gather_score,
+            "gather_energy": self.gather_energy,
+            "gather_drain": self.gather_drain,
+            "attack_damage": self.attack_damage,
+            "attack_cost": self.attack_cost,
+            "bloom_resources": self.bloom_resources,
+        }
+
+
+RULE_EFFECTS: dict[str, RuleEffects] = {
+    "standard": RuleEffects(),
+    "gold_rush": RuleEffects(gather_score=3),
+    "frenzy": RuleEffects(attack_damage=4),
+    "famine": RuleEffects(gather_drain=2),
+    "bloom": RuleEffects(bloom_resources=BLOOM_RESOURCE_COUNT),
+}
+
+
+def rule_effects(rule: str) -> RuleEffects:
+    """Return the modifiers for ``rule`` (unknown rules behave as standard)."""
+    return RULE_EFFECTS.get(rule, RULE_EFFECTS["standard"])
+
+
+def active_rule_for(seed: int, tick: int, shift_interval: int) -> str:
+    """Return the rule that applies while resolving ``tick``."""
+    if shift_interval <= 0:
+        return "standard"
+    return rule_for_segment(seed, tick // shift_interval)
 
 
 @dataclass(frozen=True)
@@ -90,6 +156,8 @@ class WorldState:
     tiles: tuple[tuple[str, ...], ...]
     resources: tuple[tuple[int, int, int], ...]
     agents: tuple[Agent, ...]
+    shift_interval: int = 0
+    active_rule: str = "standard"
 
     def agent(self, agent_id: int) -> Agent:
         for candidate in self.agents:
@@ -148,6 +216,8 @@ class WorldState:
             "tiles": ["".join(row) for row in self.tiles],
             "resources": [{"x": x, "y": y, "amount": amount} for x, y, amount in self.resources],
             "agents": [agent.to_dict() for agent in self.agents],
+            "shift_interval": self.shift_interval,
+            "active_rule": self.active_rule,
         }
 
 
@@ -189,12 +259,19 @@ def world_from_ascii(
     max_ticks: int = DEFAULT_MAX_TICKS,
     vision_radius: int = DEFAULT_VISION_RADIUS,
     resource_amounts: Mapping[tuple[int, int], int] | None = None,
+    shift_interval: int = DEFAULT_SHIFT_INTERVAL,
 ) -> WorldState:
     """Build a state from ASCII rows.
 
     Symbols: ``.`` floor, ``#`` wall, ``R`` resource, ``1``/``2`` spawns.
     Exactly one of each spawn marker is required.
     """
+    if (
+        isinstance(shift_interval, bool)
+        or not isinstance(shift_interval, int)
+        or shift_interval < 0
+    ):
+        raise ValueError("shift_interval must be a non-negative integer")
     if not rows:
         raise ValueError("layout must contain at least one row")
     height = len(rows)
@@ -242,6 +319,7 @@ def world_from_ascii(
         tiles=tuple(tuple(row) for row in rows),
         resources=tuple(resources),
         agents=agents,
+        shift_interval=shift_interval,
     )
 
 
@@ -254,6 +332,7 @@ def generate_world(
     resource_count: int = DEFAULT_RESOURCE_COUNT,
     max_ticks: int = DEFAULT_MAX_TICKS,
     vision_radius: int = DEFAULT_VISION_RADIUS,
+    shift_interval: int = DEFAULT_SHIFT_INTERVAL,
 ) -> WorldState:
     """Generate a deterministic arena for the given seed.
 
@@ -261,6 +340,12 @@ def generate_world(
     the generator retries until a path connects both spawns. Resources are
     passable nodes placed on open floor tiles.
     """
+    if (
+        isinstance(shift_interval, bool)
+        or not isinstance(shift_interval, int)
+        or shift_interval < 0
+    ):
+        raise ValueError("shift_interval must be a non-negative integer")
     if width < 5 or height < 5:
         raise ValueError("arena must be at least 5x5")
     if not 0.0 <= wall_density < 1.0:
@@ -326,6 +411,7 @@ def generate_world(
         seed=seed,
         max_ticks=max_ticks,
         vision_radius=vision_radius,
+        shift_interval=shift_interval,
     )
 
 
@@ -372,6 +458,9 @@ def build_observation(state: WorldState, agent_id: int) -> dict:
         "agent_id": agent.id,
         "vision_radius": radius,
         "arena": {"width": state.width, "height": state.height},
+        "rule": state.active_rule,
+        "rule_effects": rule_effects(state.active_rule).to_dict(),
+        "shift_interval": state.shift_interval,
         "self": agent.to_dict(),
         "grid": {
             "x0": x0,

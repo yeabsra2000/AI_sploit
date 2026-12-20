@@ -368,6 +368,7 @@ def build_highlight_reel(
     selected = select_matches(matches, stats, top=top, sort=sort)
     max_ticks = int(report.get("max_ticks", 200))
     timeout_ms = int(report.get("timeout_ms", DEFAULT_TIMEOUT_MS))
+    shift_interval = int(report.get("shift_interval", 0))
 
     destination = Path(out_dir)
     destination.mkdir(parents=True, exist_ok=True)
@@ -396,6 +397,7 @@ def build_highlight_reel(
             max_ticks=max_ticks,
             timeout_ms=timeout_ms,
             startup_timeout=DEFAULT_STARTUP_TIMEOUT,
+            shift_interval=shift_interval,
         )
         replay_scores, replay_winner, replay_tick = _replay_outcome(
             replay, (agent0, agent1)

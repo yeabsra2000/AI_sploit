@@ -30,6 +30,7 @@ class Replay:
     frames: tuple[dict, ...]
     winner: str | None
     violations: tuple[dict, ...]
+    shift_interval: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -40,6 +41,7 @@ class Replay:
             "height": self.height,
             "contenders": list(self.contenders),
             "winner": self.winner,
+            "shift_interval": self.shift_interval,
             "frames": [dict(frame) for frame in self.frames],
             "violations": [dict(violation) for violation in self.violations],
         }
@@ -73,6 +75,7 @@ class Replay:
             frames=tuple(frames),
             winner=data.get("winner"),
             violations=tuple(violations),
+            shift_interval=int(data.get("shift_interval", 0)),
         )
 
 
@@ -84,10 +87,13 @@ def record_match(
     max_ticks: int = 200,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
     startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+    shift_interval: int = 0,
 ) -> Replay:
     """Run one sandboxed match and capture every frame."""
     if max_ticks <= 0:
         raise ValueError("max_ticks must be positive")
+    if shift_interval < 0:
+        raise ValueError("shift_interval must not be negative")
     if len(contenders) != 2:
         raise ValueError("a replay needs exactly two contenders")
 
@@ -101,7 +107,11 @@ def record_match(
     if name_pair[0] == name_pair[1]:
         raise ValueError("contender names must be distinct")
 
-    state = generate_world(int(seed), max_ticks=max_ticks)
+    state = generate_world(
+        int(seed),
+        max_ticks=max_ticks,
+        shift_interval=shift_interval,
+    )
     with SandboxedPolicy(
         paths[0],
         timeout_ms=timeout_ms,
@@ -130,6 +140,7 @@ def record_match(
         frames=result.frames,
         winner=winner,
         violations=tuple(violation.to_dict() for violation in violations),
+        shift_interval=shift_interval,
     )
 
 

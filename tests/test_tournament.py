@@ -49,6 +49,19 @@ def test_report_is_deterministic_and_json_safe() -> None:
     assert '"stats"' in encoded
 
 
+def test_tournament_carries_shift_interval() -> None:
+    report = run_tournament([GATHER, WAIT], [2], max_ticks=3, shift_interval=1)
+
+    assert report.shift_interval == 1
+    assert report.to_dict()["shift_interval"] == 1
+    assert all(match.ticks <= 3 for match in report.matches)
+
+
+def test_tournament_rejects_negative_shift_interval() -> None:
+    with pytest.raises(ValueError):
+        run_tournament([GATHER, WAIT], [1], max_ticks=2, shift_interval=-1)
+
+
 def test_report_includes_confidence_intervals() -> None:
     report = run_tournament([GATHER, WAIT], [1, 2], max_ticks=8)
 

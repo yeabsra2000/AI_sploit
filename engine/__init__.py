@@ -17,10 +17,14 @@ from .sim import (
 )
 from .state import (
     Agent,
+    RuleEffects,
     WorldState,
+    active_rule_for,
     build_observation,
     generate_world,
     path_exists,
+    rule_effects,
+    rule_for_segment,
     world_from_ascii,
 )
 
@@ -29,9 +33,11 @@ __all__ = [
     "MatchResult",
     "Policies",
     "Policy",
+    "RuleEffects",
     "StepResult",
     "Violation",
     "WorldState",
+    "active_rule_for",
     "build_meta",
     "build_observation",
     "frame",
@@ -40,6 +46,8 @@ __all__ = [
     "match_status",
     "normalize_action",
     "path_exists",
+    "rule_effects",
+    "rule_for_segment",
     "run_match",
     "safe_decide",
     "step",

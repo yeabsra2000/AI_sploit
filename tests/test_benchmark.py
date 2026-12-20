@@ -63,9 +63,26 @@ def test_plan_round_trip() -> None:
         ),
         seeds=(1, 2),
         max_ticks=10,
+        shift_interval=5,
         out_dir=Path("generated"),
     )
     assert BenchmarkPlan.from_dict(plan.to_dict()).to_dict() == plan.to_dict()
+
+
+def test_plan_shift_interval_validation() -> None:
+    base = {
+        "contenders": [
+            {"name": "first", "path": "first.py"},
+            {"name": "second", "path": "second.py"},
+        ]
+    }
+    with pytest.raises(BenchmarkError):
+        BenchmarkPlan.from_dict({**base, "shift_interval": -1})
+    with pytest.raises(BenchmarkError):
+        BenchmarkPlan.from_dict({**base, "shift_interval": "5"})
+
+    plan = BenchmarkPlan.from_dict({**base, "shift_interval": 3})
+    assert plan.shift_interval == 3
 
 
 @pytest.mark.parametrize(
@@ -104,6 +121,23 @@ def test_run_benchmark_with_existing_contenders() -> None:
     assert {item["status"] for item in result.generations} == {"existing"}
     assert set(result.report.stats) == {"gather", "wait"}
     assert len(result.report.matches) == 2
+
+
+def test_run_benchmark_passes_shift_interval_to_tournament() -> None:
+    plan = BenchmarkPlan(
+        contenders=(
+            ContenderPlan("gather", path=GATHER),
+            ContenderPlan("wait", path=WAIT),
+        ),
+        seeds=(2,),
+        max_ticks=3,
+        shift_interval=1,
+        smoke=False,
+    )
+    result = run_benchmark(plan)
+
+    assert result.report.shift_interval == 1
+    assert result.plan["shift_interval"] == 1
 
 
 def test_run_benchmark_generates_and_persists(tmp_path: Path) -> None:

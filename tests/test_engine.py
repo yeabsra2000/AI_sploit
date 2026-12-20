@@ -18,14 +18,19 @@ from engine.sim import (
 from engine.state import (
     ATTACK_COST,
     ATTACK_DAMAGE,
+    BLOOM_RESOURCE_COUNT,
     FLOOR,
     GATHER_ENERGY,
     GATHER_SCORE,
+    RESOURCE_START_AMOUNT,
     START_ENERGY,
     START_HEALTH,
+    active_rule_for,
     build_observation,
     generate_world,
     path_exists,
+    rule_effects,
+    rule_for_segment,
     world_from_ascii,
 )
 
@@ -471,3 +476,131 @@ def test_replay_frames_are_json_safe() -> None:
     )
     encoded = json.dumps(result.frames)
     assert '"tick": 5' in encoded
+
+
+def test_rule_for_segment_is_deterministic_and_never_repeats() -> None:
+    first = [rule_for_segment(7, segment) for segment in range(0, 20)]
+    second = [rule_for_segment(7, segment) for segment in range(0, 20)]
+
+    assert first == second
+    assert first[0] == "standard"
+    for previous, current in zip(first, first[1:]):
+        assert current != previous
+    assert set(first) <= {"standard", "gold_rush", "frenzy", "famine", "bloom"}
+
+
+def test_active_rule_for_respects_shift_interval() -> None:
+    assert active_rule_for(2, 0, 0) == "standard"
+    assert active_rule_for(2, 99, 0) == "standard"
+    assert active_rule_for(2, 0, 2) == "standard"
+    assert active_rule_for(2, 1, 2) == "standard"
+    assert active_rule_for(2, 2, 2) == rule_for_segment(2, 1)
+    assert active_rule_for(2, 5, 2) == rule_for_segment(2, 2)
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        lambda: world_from_ascii(OPEN_ROWS, shift_interval=-1),
+        lambda: generate_world(1, shift_interval=-1),
+        lambda: world_from_ascii(OPEN_ROWS, shift_interval=True),
+    ],
+)
+def test_shift_interval_must_be_a_non_negative_integer(builder) -> None:
+    with pytest.raises(ValueError):
+        builder()
+
+
+def test_gold_rush_triples_gather_score() -> None:
+    state = replace(world_from_ascii(GATHER_ROWS, seed=2, shift_interval=1), tick=1)
+    result = step(
+        state,
+        {0: _policy({"type": "gather"}), 1: _policy({"type": "wait"})},
+    )
+
+    assert result.state.active_rule == "gold_rush"
+    assert result.state.agent(0).score == 3 * GATHER_SCORE
+    assert result.state.agent(0).energy == START_ENERGY + GATHER_ENERGY
+    assert result.state.resource_amount(2, 1) == 4
+    assert any(event["type"] == "rule_shift" for event in result.events)
+
+
+def test_frenzy_doubles_attack_damage() -> None:
+    state = replace(world_from_ascii(ADJACENT_ROWS, seed=3, shift_interval=1), tick=1)
+    result = step(
+        state,
+        {
+            0: _policy({"type": "attack", "dir": "E"}),
+            1: _policy({"type": "wait"}),
+        },
+    )
+
+    assert result.state.active_rule == "frenzy"
+    assert result.state.agent(1).health == START_HEALTH - 2 * ATTACK_DAMAGE
+    assert result.state.agent(0).energy == START_ENERGY - ATTACK_COST
+    assert result.events[-1]["damage"] == 2 * ATTACK_DAMAGE
+
+
+def test_famine_drains_resources_twice_as_fast() -> None:
+    state = replace(world_from_ascii(GATHER_ROWS, seed=9, shift_interval=1), tick=1)
+    result = step(
+        state,
+        {0: _policy({"type": "gather"}), 1: _policy({"type": "wait"})},
+    )
+
+    assert result.state.active_rule == "famine"
+    assert result.state.agent(0).score == GATHER_SCORE
+    assert result.state.agent(0).energy == START_ENERGY + GATHER_ENERGY
+    assert result.state.resource_amount(2, 1) == 3
+
+
+def test_bloom_sprouts_resources_once_per_shift() -> None:
+    state = replace(world_from_ascii(OPEN_ROWS, seed=1, shift_interval=2), tick=2)
+    policies = {0: _policy({"type": "wait"}), 1: _policy({"type": "wait"})}
+
+    first = step(state, policies)
+    assert first.state.active_rule == "bloom"
+    assert len(first.state.resources) == BLOOM_RESOURCE_COUNT
+    assert sum(1 for event in first.events if event["type"] == "bloom") == BLOOM_RESOURCE_COUNT
+    for x, y, amount in first.state.resources:
+        assert amount == RESOURCE_START_AMOUNT
+        assert first.state.tile_at(x, y) == "R"
+        assert (x, y) not in {agent.position for agent in first.state.alive_agents}
+
+    second = step(first.state, policies)
+    assert second.state.active_rule == "bloom"
+    assert len(second.state.resources) == BLOOM_RESOURCE_COUNT
+    assert not any(event["type"] == "bloom" for event in second.events)
+
+
+def test_observation_and_meta_expose_the_active_rule() -> None:
+    seen: dict[int, tuple[dict, dict]] = {}
+
+    def spy(obs: dict, meta: dict) -> dict:
+        seen[obs["agent_id"]] = (obs, meta)
+        return {"type": "wait"}
+
+    state = replace(world_from_ascii(OPEN_ROWS, seed=2, shift_interval=1), tick=1)
+    result = step(state, {0: spy, 1: spy})
+
+    assert result.state.active_rule == "gold_rush"
+    for obs, meta in seen.values():
+        assert obs["rule"] == "gold_rush"
+        assert obs["rule_effects"]["gather_score"] == 3
+        assert obs["shift_interval"] == 1
+        assert meta["active_rule"] == "gold_rush"
+        assert meta["shift_interval"] == 1
+        assert meta["rule_effects"]["gather_score"] == 3
+
+
+def test_frames_record_the_active_rule() -> None:
+    state = world_from_ascii(OPEN_ROWS, seed=2, shift_interval=1, max_ticks=3)
+    result = run_match(
+        state,
+        {0: _policy({"type": "wait"}), 1: _policy({"type": "wait"})},
+    )
+
+    assert result.frames[0]["active_rule"] == "standard"
+    assert result.frames[0]["shift_interval"] == 1
+    assert result.frames[2]["active_rule"] == "gold_rush"
+    assert json.dumps(result.frames)

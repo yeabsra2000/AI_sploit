@@ -53,6 +53,21 @@ def test_record_match_is_deterministic() -> None:
     assert first.to_dict() == second.to_dict()
 
 
+def test_record_match_carries_rule_shifts(tmp_path: Path) -> None:
+    replay = record_match(2, [GATHER, WAIT], max_ticks=3, shift_interval=1)
+
+    assert replay.shift_interval == 1
+    assert replay.frames[0]["active_rule"] == "standard"
+    assert replay.frames[2]["active_rule"] == "gold_rush"
+    assert replay.frames[-1]["shift_interval"] == 1
+
+    destination = save_replay(replay, tmp_path / "shift.json")
+    assert load_replay(destination).to_dict() == replay.to_dict()
+
+    with pytest.raises(ValueError):
+        record_match(2, [GATHER, WAIT], max_ticks=2, shift_interval=-1)
+
+
 def test_replay_includes_runner_violations() -> None:
     replay = record_match(1, [SLOW, WAIT], max_ticks=2)
     assert any(violation["kind"] == "timeout" for violation in replay.violations)

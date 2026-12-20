@@ -63,6 +63,7 @@ class BenchmarkPlan:
     seeds: tuple[int, ...] = (1,)
     max_ticks: int = 200
     timeout_ms: int = DEFAULT_TIMEOUT_MS
+    shift_interval: int = 0
     out_dir: Path = DEFAULT_OUT_DIR / "generated"
     opponent: Path = DEFAULT_OPPONENT
     smoke: bool = True
@@ -84,6 +85,7 @@ class BenchmarkPlan:
             "seeds": list(self.seeds),
             "max_ticks": self.max_ticks,
             "timeout_ms": self.timeout_ms,
+            "shift_interval": self.shift_interval,
             "out_dir": str(self.out_dir),
             "opponent": str(self.opponent),
             "smoke": self.smoke,
@@ -169,6 +171,9 @@ class BenchmarkPlan:
         timeout_ms = _positive_int(
             data.get("timeout_ms", DEFAULT_TIMEOUT_MS), "timeout_ms"
         )
+        shift_interval = _nonnegative_int(
+            data.get("shift_interval", 0), "shift_interval"
+        )
 
         out_dir = Path(data.get("out_dir", DEFAULT_OUT_DIR / "generated"))
         if not out_dir.is_absolute():
@@ -187,6 +192,7 @@ class BenchmarkPlan:
             seeds=seeds,
             max_ticks=max_ticks,
             timeout_ms=timeout_ms,
+            shift_interval=shift_interval,
             out_dir=out_dir,
             opponent=opponent,
             smoke=_boolean(data.get("smoke", True), "smoke"),
@@ -216,6 +222,12 @@ class BenchmarkPlan:
 def _positive_int(value: object, field: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
         raise BenchmarkError(f"{field} must be a positive integer")
+    return value
+
+
+def _nonnegative_int(value: object, field: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise BenchmarkError(f"{field} must be a non-negative integer")
     return value
 
 
@@ -296,6 +308,7 @@ def _generate(
         opponent=plan.opponent,
         max_ticks=plan.smoke_max_ticks,
         timeout_ms=plan.timeout_ms,
+        shift_interval=plan.shift_interval,
         run_smoke=plan.smoke,
         require_clean=plan.require_clean,
     )
@@ -353,6 +366,7 @@ def run_benchmark(
         plan.seeds,
         max_ticks=plan.max_ticks,
         timeout_ms=plan.timeout_ms,
+        shift_interval=plan.shift_interval,
         confidence=plan.confidence,
         bootstrap_iterations=plan.bootstrap_iterations,
         bootstrap_seed=plan.bootstrap_seed,

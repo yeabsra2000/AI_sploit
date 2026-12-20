@@ -306,8 +306,11 @@
     slider.max = String(data.frames.length - 1);
     slider.value = "0";
     empty.hidden = true;
-    meta.textContent = "seed " + data.seed + " | max " + data.max_ticks + " ticks | " +
-      data.contenders[0] + " vs " + data.contenders[1];
+    const shiftText = data.shift_interval
+      ? " | rule shift every " + data.shift_interval + " ticks"
+      : "";
+    meta.textContent = "seed " + data.seed + " | max " + data.max_ticks + " ticks" +
+      shiftText + " | " + data.contenders[0] + " vs " + data.contenders[1];
     render();
   }
 
@@ -444,7 +447,8 @@
     }
 
     const totalViolations = Array.isArray(state.replay.violations) ? state.replay.violations.length : 0;
-    status.textContent = (frame.done ? "Match complete" : "Live replay") + " | " +
+    const rule = frame.active_rule || "standard";
+    status.textContent = (frame.done ? "Match complete" : "Live replay") + " | rule: " + rule + " | " +
       totalViolations + " violation" + (totalViolations === 1 ? "" : "s");
   }
 

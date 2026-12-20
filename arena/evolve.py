@@ -465,6 +465,7 @@ def run_evolution(
                 opponent=plan.opponent,
                 max_ticks=plan.smoke_max_ticks,
                 timeout_ms=plan.timeout_ms,
+                shift_interval=plan.shift_interval,
                 run_smoke=plan.smoke,
                 require_clean=plan.require_clean,
             )
@@ -481,6 +482,7 @@ def run_evolution(
     tournament_options = {
         "max_ticks": plan.max_ticks,
         "timeout_ms": plan.timeout_ms,
+        "shift_interval": plan.shift_interval,
         "confidence": plan.confidence,
         "bootstrap_iterations": plan.bootstrap_iterations,
         "bootstrap_seed": plan.bootstrap_seed,
@@ -547,6 +549,7 @@ def run_evolution(
                         opponent=plan.opponent,
                         max_ticks=plan.smoke_max_ticks,
                         timeout_ms=plan.timeout_ms,
+                        shift_interval=plan.shift_interval,
                         run_smoke=plan.smoke,
                         require_clean=plan.require_clean,
                     )

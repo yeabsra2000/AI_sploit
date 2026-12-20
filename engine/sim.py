@@ -15,16 +15,16 @@ from dataclasses import dataclass, replace
 from typing import Callable, Mapping
 
 from .state import (
-    ATTACK_COST,
-    ATTACK_DAMAGE,
+    BLOOM_RESOURCE_COUNT,
     FLOOR,
-    GATHER_ENERGY,
-    GATHER_SCORE,
-    GATHER_YIELD,
+    RESOURCE,
+    RESOURCE_START_AMOUNT,
     Agent,
     WorldState,
+    active_rule_for,
     build_observation,
     derive_seed,
+    rule_effects,
 )
 
 DIRECTIONS: dict[str, tuple[int, int]] = {
@@ -119,6 +119,9 @@ def build_meta(state: WorldState, agent_id: int) -> dict:
         "width": state.width,
         "height": state.height,
         "vision_radius": state.vision_radius,
+        "active_rule": state.active_rule,
+        "shift_interval": state.shift_interval,
+        "rule_effects": rule_effects(state.active_rule).to_dict(),
     }
 
 
@@ -196,20 +199,75 @@ def _gather_spot(
     return None
 
 
+def _bloom(
+    state: WorldState,
+    tick: int,
+) -> tuple[tuple[tuple[str, ...], ...], tuple[tuple[int, int, int], ...], tuple[tuple[int, int], ...]]:
+    """Sprout deterministic resources on free floor tiles for a bloom shift."""
+    occupied = {agent.position for agent in state.alive_agents}
+    candidates = [
+        (x, y)
+        for y, row in enumerate(state.tiles)
+        for x, tile in enumerate(row)
+        if tile == FLOOR and (x, y) not in occupied
+    ]
+    if not candidates:
+        return state.tiles, state.resources, ()
+
+    rng = random.Random(derive_seed(state.seed, 47, tick))
+    count = min(BLOOM_RESOURCE_COUNT, len(candidates))
+    chosen = tuple(
+        sorted(rng.sample(candidates, count), key=lambda position: (position[1], position[0]))
+    )
+    grid = [list(row) for row in state.tiles]
+    for x, y in chosen:
+        grid[y][x] = RESOURCE
+    resources = tuple(
+        sorted(
+            [
+                *state.resources,
+                *((x, y, RESOURCE_START_AMOUNT) for x, y in chosen),
+            ],
+            key=lambda item: (item[1], item[0]),
+        )
+    )
+    tiles = tuple(tuple(row) for row in grid)
+    return tiles, resources, chosen
+
+
 def step(state: WorldState, policies: Policies) -> StepResult:
     """Advance the world by one deterministic tick."""
     done, winner = match_status(state)
     if done:
         return StepResult(state, {}, (), (), True, winner)
 
-    living = {agent.id: agent for agent in state.alive_agents}
+    rule = active_rule_for(state.seed, state.tick, state.shift_interval)
+    active_tiles = state.tiles
+    active_resources = state.resources
+    events: list[dict] = []
+    if rule != state.active_rule:
+        events.append(
+            _event(state.tick, "rule_shift", rule=rule, previous=state.active_rule)
+        )
+        if rule == "bloom":
+            active_tiles, active_resources, bloomed = _bloom(state, state.tick)
+            for x, y in bloomed:
+                events.append(_event(state.tick, "bloom", x=x, y=y))
+
+    working = replace(
+        state,
+        tiles=active_tiles,
+        resources=active_resources,
+        active_rule=rule,
+    )
+    effects = rule_effects(rule)
+    living = {agent.id: agent for agent in working.alive_agents}
     actions: dict[int, dict] = {}
     violations: list[Violation] = []
-    events: list[dict] = []
 
     for agent_id in sorted(living):
-        observation = build_observation(state, agent_id)
-        meta = build_meta(state, agent_id)
+        observation = build_observation(working, agent_id)
+        meta = build_meta(working, agent_id)
         action, violation = safe_decide(
             policies.get(agent_id),
             observation,
@@ -221,7 +279,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
         if violation is not None:
             violations.append(violation)
 
-    order = _resolution_order(state)
+    order = _resolution_order(working)
     positions = {agent_id: agent.position for agent_id, agent in living.items()}
     occupied_at_start = set(positions.values())
     new_positions = dict(positions)
@@ -239,9 +297,9 @@ def step(state: WorldState, policies: Policies) -> StepResult:
         tx, ty = target
 
         reason = None
-        if not state.is_inside(tx, ty):
+        if not working.is_inside(tx, ty):
             reason = "outside arena"
-        elif state.tiles[ty][tx] == "#":
+        elif working.tiles[ty][tx] == "#":
             reason = "wall"
         elif target in occupied_at_start:
             reason = "occupied at start of tick"
@@ -267,7 +325,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
         new_positions[agent_id] = target
         events.append(_event(state.tick, "move", agent=agent_id, x=tx, y=ty))
 
-    remaining = {(x, y): amount for x, y, amount in state.resources}
+    remaining = {(x, y): amount for x, y, amount in working.resources}
     updates = {
         agent_id: {
             "health": agent.health,
@@ -289,10 +347,15 @@ def step(state: WorldState, policies: Policies) -> StepResult:
             if spot is None:
                 events.append(_event(state.tick, "gather_empty", agent=agent_id))
                 continue
-            amount = min(GATHER_YIELD, remaining[spot])
-            remaining[spot] -= amount
-            updates[agent_id]["score"] += GATHER_SCORE * amount
-            updates[agent_id]["energy"] += GATHER_ENERGY * amount
+            available = remaining[spot]
+            amount = min(effects.gather_yield, available)
+            if amount <= 0:
+                events.append(_event(state.tick, "gather_empty", agent=agent_id))
+                continue
+            drain = min(available, max(effects.gather_drain, amount))
+            remaining[spot] -= drain
+            updates[agent_id]["score"] += effects.gather_score * amount
+            updates[agent_id]["energy"] += effects.gather_energy * amount
             if remaining[spot] == 0:
                 depleted.add(spot)
             events.append(
@@ -307,20 +370,21 @@ def step(state: WorldState, policies: Policies) -> StepResult:
             )
 
         elif action_type == "attack":
-            if updates[agent_id]["energy"] < ATTACK_COST:
+            if updates[agent_id]["energy"] < effects.attack_cost:
                 actions[agent_id] = dict(_WAIT)
                 violations.append(
                     Violation(
                         agent_id,
                         state.tick,
                         "insufficient_energy",
-                        f"attack costs {ATTACK_COST} energy, have {updates[agent_id]['energy']}",
+                        f"attack costs {effects.attack_cost} energy, "
+                        f"have {updates[agent_id]['energy']}",
                     )
                 )
                 events.append(_event(state.tick, "attack_skipped", agent=agent_id))
                 continue
 
-            updates[agent_id]["energy"] -= ATTACK_COST
+            updates[agent_id]["energy"] -= effects.attack_cost
             dx, dy = DIRECTIONS[action["dir"]]
             x, y = new_positions[agent_id]
             target = (x + dx, y + dy)
@@ -337,7 +401,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
                     _event(state.tick, "attack_miss", agent=agent_id, x=target[0], y=target[1])
                 )
             else:
-                damage[target_id] = damage.get(target_id, 0) + ATTACK_DAMAGE
+                damage[target_id] = damage.get(target_id, 0) + effects.attack_damage
                 events.append(
                     _event(
                         state.tick,
@@ -346,7 +410,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
                         target=target_id,
                         x=target[0],
                         y=target[1],
-                        damage=ATTACK_DAMAGE,
+                        damage=effects.attack_damage,
                     )
                 )
 
@@ -374,7 +438,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
         if not alive:
             events.append(_event(state.tick, "eliminated", agent=agent.id))
 
-    tiles = state.tiles
+    tiles = working.tiles
     if depleted:
         grid = [list(row) for row in tiles]
         for x, y in depleted:
@@ -394,6 +458,7 @@ def step(state: WorldState, policies: Policies) -> StepResult:
         tiles=tiles,
         resources=resources,
         agents=tuple(new_agents),
+        active_rule=rule,
     )
     done, winner = match_status(new_state)
     return StepResult(
@@ -418,6 +483,8 @@ def frame(state: WorldState) -> dict:
             {"x": x, "y": y, "amount": amount} for x, y, amount in state.resources
         ],
         "agents": [agent.to_dict() for agent in state.agents],
+        "active_rule": state.active_rule,
+        "shift_interval": state.shift_interval,
         "done": done,
         "winner": winner,
     }

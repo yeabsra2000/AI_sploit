@@ -129,12 +129,14 @@ class TournamentReport:
     stats: dict[str, ContenderStats]
     confidence: float
     bootstrap_iterations: int
+    shift_interval: int = 0
 
     def to_dict(self) -> dict:
         return {
             "seeds": list(self.seeds),
             "max_ticks": self.max_ticks,
             "timeout_ms": self.timeout_ms,
+            "shift_interval": self.shift_interval,
             "matches": [match.to_dict() for match in self.matches],
             "stats": {name: stats.to_dict() for name, stats in self.stats.items()},
             "confidence": self.confidence,
@@ -183,8 +185,13 @@ def _play_match(
     max_ticks: int,
     timeout_ms: int,
     startup_timeout: float,
+    shift_interval: int = 0,
 ) -> MatchRecord:
-    state = generate_world(seed, max_ticks=max_ticks)
+    state = generate_world(
+        seed,
+        max_ticks=max_ticks,
+        shift_interval=shift_interval,
+    )
 
     with SandboxedPolicy(
         first.path,
@@ -232,6 +239,7 @@ def play_match(
     max_ticks: int = 200,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
     startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+    shift_interval: int = 0,
 ) -> MatchRecord:
     """Run one sandboxed match between two contenders."""
     if max_ticks <= 0:
@@ -240,6 +248,8 @@ def play_match(
         raise ValueError("timeout_ms must be positive")
     if startup_timeout <= 0:
         raise ValueError("startup_timeout must be positive")
+    if shift_interval < 0:
+        raise ValueError("shift_interval must not be negative")
 
     first_player, second_player = _normalize_contenders([first, second])
     return _play_match(
@@ -249,6 +259,7 @@ def play_match(
         max_ticks=max_ticks,
         timeout_ms=timeout_ms,
         startup_timeout=startup_timeout,
+        shift_interval=shift_interval,
     )
 
 
@@ -388,6 +399,7 @@ def run_tournament(
     bootstrap_iterations: int = DEFAULT_ITERATIONS,
     bootstrap_seed: int = 1,
     score_margin: float = 2.0,
+    shift_interval: int = 0,
 ) -> TournamentReport:
     """Run a round-robin tournament with both seats played for every pair.
 
@@ -414,6 +426,8 @@ def run_tournament(
         raise ValueError("bootstrap_seed must not be negative")
     if score_margin <= 0:
         raise ValueError("score_margin must be positive")
+    if shift_interval < 0:
+        raise ValueError("shift_interval must not be negative")
 
     players = _normalize_contenders(contenders)
     seed_list = _normalize_seeds(seeds)
@@ -441,6 +455,7 @@ def run_tournament(
                     max_ticks=max_ticks,
                     timeout_ms=timeout_ms,
                     startup_timeout=startup_timeout,
+                    shift_interval=shift_interval,
                 )
                 records.append(record)
                 completed += 1
@@ -464,4 +479,5 @@ def run_tournament(
         stats=stats,
         confidence=confidence,
         bootstrap_iterations=bootstrap_iterations,
+        shift_interval=shift_interval,
     )
