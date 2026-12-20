@@ -9,9 +9,7 @@ venv/
 .coverage
 htmlcov/
 reports/
-replays/*.json
-replays/*.html
-replays/*.gif
+replays/
 contenders/generated/
 testout.txt
 report.xml

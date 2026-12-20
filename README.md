@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All six roadmap steps are implemented. `python -m pytest` currently runs
-**183 tests**.
+**191 tests**.
 
 ## Layout
 
@@ -18,8 +18,8 @@ All six roadmap steps are implemented. `python -m pytest` currently runs
 | `contenders/` | Baseline policies: random, greedy gatherer, aggressive |
 | `eval/` | Round-robin tournament, confidence intervals, leaderboard, metrics |
 | `viewer/` | Replay JSON, standalone HTML, GIF export, and self-contained browser player |
-| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks |
-| `tests/` | Engine, runner, contender, eval, CLI, replay, and benchmark tests |
+| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks, evolution, highlights |
+| `tests/` | Engine, runner, contender, eval, CLI, replay, benchmark, evolve, and highlight tests |
 | `prompts/` | Prompt template for generating new contender policies |
 | `AGENTS.md` / `SPEC.md` / `ROADMAP.md` | Project rules, contract, checklist |
 
@@ -283,6 +283,31 @@ can also open `viewer/player.html` in Chrome, click **Open replay**, and choose
 that file - or drag the JSON onto the page. Programmatic equivalents are
 `viewer.record_match()`, `viewer.save_replay()`, `viewer.save_standalone()`,
 and `viewer.render_gif()`.
+
+## Highlight reels
+
+Turn any saved tournament, benchmark, or evolution report into a replay
+gallery:
+
+```bat
+python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
+python -m arena highlights reports/run.json --top 5 --sort closest --gif --open
+```
+
+`highlights` selects matches from the report, replays them deterministically
+with the recorded seeds and policies, and writes to `replays/highlights/` by
+default:
+
+- `index.html` - gallery linking every selected match
+- a standalone auto-playing `.html` viewer for each match
+- a `.json` replay for each match
+- an optional `.gif` for each match with `--gif`
+
+Use `--sort closest|high|upsets|chronological` and `--top N` (`0` selects all).
+`upsets` uses the report's win rates to find lower-ranked winners. Reports from
+`benchmark` and `evolve --out` are accepted; evolution reports use the final
+generation. If a policy file changed after the report was written, the replay
+still runs and the gallery marks it **policy changed since report**.
 
 ## Policy contract
 

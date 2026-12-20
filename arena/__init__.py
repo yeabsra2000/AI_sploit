@@ -27,6 +27,15 @@ from .generate import (
     install_policy,
     sanitize_name,
 )
+from .highlights import (
+    HighlightEntry,
+    HighlightError,
+    HighlightResult,
+    build_gallery_html,
+    build_highlight_reel,
+    extract_tournament_report,
+    select_matches,
+)
 
 __all__ = [
     "BenchmarkError",
@@ -38,12 +47,18 @@ __all__ = [
     "EvolutionResult",
     "GenerationError",
     "GenerationResult",
+    "HighlightEntry",
+    "HighlightError",
+    "HighlightResult",
     "OpenAICompatibleClient",
+    "build_gallery_html",
+    "build_highlight_reel",
     "build_parser",
     "build_prompt",
     "build_revision_messages",
     "contender_feedback",
     "extract_policy",
+    "extract_tournament_report",
     "generate_contender",
     "install_policy",
     "load_plan",
@@ -52,4 +67,5 @@ __all__ = [
     "run_benchmark",
     "run_evolution",
     "sanitize_name",
+    "select_matches",
 ]

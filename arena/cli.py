@@ -7,6 +7,7 @@ Examples:
     python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena watch contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena view replays/match-7.json --gif replays/match-7.gif
+    python -m arena highlights reports/run.json --top 5 --gif --open
     python -m arena leaderboard leaderboard.json
     python -m arena evolve plan.json --generations 3 --leaderboard leaderboard.json
     python -m arena generate my_bot --prompt-only
@@ -47,6 +48,7 @@ from viewer import (
 )
 from .benchmark import load_plan, run_benchmark
 from .evolve import EvolutionError, run_evolution
+from .highlights import SORT_CHOICES, HighlightError, build_highlight_reel
 from .generate import (
     DEFAULT_OPPONENT,
     DEFAULT_OUT_DIR,
@@ -466,6 +468,54 @@ def _cmd_view(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_highlights(args: argparse.Namespace) -> int:
+    try:
+        result = build_highlight_reel(
+            args.report,
+            out_dir=args.out_dir,
+            top=args.top,
+            sort=args.sort,
+            gif=args.gif,
+        )
+    except (HighlightError, ValueError, OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    opened = False
+    if args.open:
+        opened = _open_replay_in_browser(Path(result.gallery_path))
+
+    if args.json:
+        payload = result.to_dict()
+        payload["opened"] = opened
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    print(
+        f"highlights: {result.matches_considered} matches considered | "
+        f"{len(result.entries)} selected ({result.sort})"
+    )
+    for entry in result.entries:
+        winner = entry.winner if entry.winner is not None else "draw"
+        stale = " | POLICY CHANGED SINCE REPORT" if entry.stale else ""
+        score0 = entry.scores.get(entry.agent0, 0)
+        score1 = entry.scores.get(entry.agent1, 0)
+        print(
+            f"  {entry.rank:02d}. seed {entry.seed} | {entry.agent0} "
+            f"{score0}-{score1} {entry.agent1} | winner {winner} | "
+            f"{entry.ticks} ticks{stale}"
+        )
+    print(f"gallery: {result.gallery_path}")
+    if args.open:
+        if opened:
+            print("opened in your browser")
+        else:
+            print(
+                "could not open a browser; open this file: " + result.gallery_path
+            )
+    return 0
+
+
 def _cmd_leaderboard(args: argparse.Namespace) -> int:
     board = Leaderboard.load_or_new(args.path)
     if not board.entries:
@@ -842,6 +892,41 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--no-open", action="store_true")
     view.add_argument("--json", action="store_true")
     view.set_defaults(func=_cmd_view)
+
+    highlights = subparsers.add_parser(
+        "highlights", help="export replay reels from a saved tournament report"
+    )
+    highlights.add_argument(
+        "report",
+        type=Path,
+        help="tournament, benchmark, or evolution result JSON",
+    )
+    highlights.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("replays/highlights"),
+        help="directory for gallery, standalone HTML, JSON, and GIF files",
+    )
+    highlights.add_argument(
+        "--top",
+        type=_nonnegative_int,
+        default=5,
+        help="number of matches to export (0 selects all)",
+    )
+    highlights.add_argument(
+        "--sort",
+        choices=SORT_CHOICES,
+        default="closest",
+        help="how to pick the most interesting matches",
+    )
+    highlights.add_argument(
+        "--gif", action="store_true", help="also export an animated GIF per match"
+    )
+    highlights.add_argument(
+        "--open", action="store_true", help="open the gallery in the browser"
+    )
+    highlights.add_argument("--json", action="store_true")
+    highlights.set_defaults(func=_cmd_highlights)
 
     leaderboard = subparsers.add_parser(
         "leaderboard", help="show persisted standings"
