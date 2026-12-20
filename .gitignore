@@ -10,6 +10,8 @@ venv/
 htmlcov/
 reports/
 replays/*.json
+replays/*.html
+replays/*.gif
 contenders/generated/
 testout.txt
 report.xml

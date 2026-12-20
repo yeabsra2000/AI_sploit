@@ -163,7 +163,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">ARENA<span>SYNTH</span><em>Replay</em></div>
+  <div class="brand">AI<span>SPLOIT</span><em>Replay</em></div>
   <div class="meta" id="meta">Open a replay JSON to begin.</div>
   <label class="file-button">Open replay<input id="file" type="file" accept=".json,application/json"></label>
 </header>
@@ -489,6 +489,20 @@
     const file = event.dataTransfer.files && event.dataTransfer.files[0];
     if (file) readFile(file);
   });
+
+  // Standalone exports embed the replay so the match auto-plays on open.
+  const embedded = window.__AI_SPLOIT_REPLAY__;
+  if (embedded) {
+    try {
+      loadReplay(embedded);
+      play();
+    } catch (error) {
+      empty.hidden = false;
+      empty.innerHTML = "<strong>Could not load replay</strong><span>" +
+        escapeHtml(error.message) + "</span>";
+      status.textContent = "Load failed";
+    }
+  }
 })();
 </script>
 </body>

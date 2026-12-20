@@ -9,7 +9,7 @@ import pytest
 
 from arena.cli import main, parse_seeds
 from eval import Leaderboard
-from viewer import load_replay
+from viewer import load_replay, record_match, save_replay
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GATHER = FIXTURES / "gather_bot.py"
@@ -201,6 +201,85 @@ def test_record_writes_replay(capsys, tmp_path: Path) -> None:
     assert replay.seed == 1
     assert len(replay.frames) == 3
     assert replay.contenders == ("gather_bot", "wait_bot")
+
+
+def test_watch_writes_standalone_replay_and_opens_it(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(
+        "arena.cli.webbrowser.open", lambda url: opened.append(url) or True
+    )
+    destination = tmp_path / "match.html"
+
+    code = main(
+        [
+            "watch",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "1",
+            "--max-ticks",
+            "2",
+            "--out",
+            str(destination),
+        ]
+    )
+
+    assert code == 0
+    html = destination.read_text(encoding="utf-8")
+    assert "window.__AI_SPLOIT_REPLAY__" in html
+    assert '"gather_bot"' in html
+    assert '"wait_bot"' in html
+    assert opened and opened[0].endswith("match.html")
+    output = capsys.readouterr().out
+    assert "viewer:" in output
+    assert "opened in your browser" in output
+
+
+def test_watch_no_open_still_writes_viewer(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(
+        "arena.cli.webbrowser.open", lambda url: opened.append(url) or True
+    )
+    destination = tmp_path / "match.html"
+
+    code = main(
+        [
+            "watch",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "1",
+            "--max-ticks",
+            "2",
+            "--out",
+            str(destination),
+            "--no-open",
+        ]
+    )
+
+    assert code == 0
+    assert opened == []
+    assert destination.is_file()
+    assert "browser not opened" in capsys.readouterr().out
+
+
+def test_view_exports_standalone_html_and_gif(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    replay = record_match(1, [GATHER, WAIT], max_ticks=2)
+    source = save_replay(replay, tmp_path / "match.json")
+    gif = tmp_path / "match.gif"
+
+    code = main(
+        ["view", str(source), "--gif", str(gif), "--no-open"]
+    )
+
+    assert code == 0
+    assert (tmp_path / "match.html").is_file()
+    assert gif.is_file()
 
 
 def test_generate_prompt_only(capsys) -> None:

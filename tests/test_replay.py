@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from viewer import load_replay, record_match, save_replay
+from viewer import (
+    build_standalone_html,
+    load_replay,
+    record_match,
+    render_gif,
+    save_replay,
+    save_standalone,
+)
 from viewer.replay import REPLAY_VERSION
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -98,5 +105,35 @@ def test_player_is_self_contained() -> None:
     assert "AI Sploit" in html
     assert "<canvas" in html
     assert "data.frames" in html
+    assert "__AI_SPLOIT_REPLAY__" in html
+    assert "ARENASYNTH" not in html
     assert "http://" not in html
     assert "https://" not in html
+
+
+def test_standalone_html_embeds_replay(tmp_path: Path) -> None:
+    replay = record_match(3, [GATHER, WAIT], max_ticks=2)
+    html = build_standalone_html(replay)
+
+    assert "window.__AI_SPLOIT_REPLAY__" in html
+    assert '"seed": 3' in html
+    assert '"gather_bot"' in html
+    assert "data.frames" in html
+
+    destination = save_standalone(replay, tmp_path / "nested" / "match.html")
+    assert destination.is_file()
+    assert destination.read_text(encoding="utf-8") == html
+
+
+def test_render_gif_exports_every_frame(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    replay = record_match(3, [GATHER, WAIT], max_ticks=2)
+    path = render_gif(replay, tmp_path / "match.gif", cell=12, delay_ms=100)
+
+    assert path.is_file()
+    with Image.open(path) as image:
+        assert image.format == "GIF"
+        assert image.n_frames == len(replay.frames)
+        assert image.size == (replay.width * 12, replay.height * 12 + 34)

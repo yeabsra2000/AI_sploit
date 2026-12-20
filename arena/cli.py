@@ -5,6 +5,8 @@ Examples:
     python -m arena run contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
     python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
     python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+    python -m arena watch contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+    python -m arena view replays/match-7.json --gif replays/match-7.gif
     python -m arena leaderboard leaderboard.json
     python -m arena evolve plan.json --generations 3 --leaderboard leaderboard.json
     python -m arena generate my_bot --prompt-only
@@ -17,6 +19,7 @@ import argparse
 import glob
 import json
 import sys
+import webbrowser
 from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
@@ -35,7 +38,13 @@ from runner import (
     PolicyValidationError,
     validate_policy_file,
 )
-from viewer import record_match, save_replay
+from viewer import (
+    load_replay,
+    record_match,
+    render_gif,
+    save_replay,
+    save_standalone,
+)
 from .benchmark import load_plan, run_benchmark
 from .evolve import EvolutionError, run_evolution
 from .generate import (
@@ -360,6 +369,100 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
     if args.strict and replay.violations:
         return 1
+    return 0
+
+
+def _open_replay_in_browser(path: Path) -> bool:
+    try:
+        return bool(webbrowser.open(path.resolve().as_uri()))
+    except Exception:  # no browser on headless machines
+        return False
+
+
+def _export_viewer_outputs(
+    replay,
+    *,
+    html_path: Path,
+    gif_path: Path | None,
+) -> tuple[Path, Path | None]:
+    saved = save_standalone(replay, html_path)
+    exported_gif = None if gif_path is None else render_gif(replay, gif_path)
+    return saved, exported_gif
+
+
+def _report_viewer_outputs(
+    args: argparse.Namespace,
+    replay,
+    saved: Path,
+    exported_gif: Path | None,
+    opened: bool,
+) -> None:
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "path": str(saved),
+                    "gif": None if exported_gif is None else str(exported_gif),
+                    "opened": opened,
+                    "replay": replay.to_dict(),
+                },
+                indent=2,
+            )
+        )
+        return
+
+    winner = replay.winner if replay.winner is not None else "draw"
+    print(
+        f"seed {replay.seed} | winner {winner} | "
+        f"{len(replay.frames)} frames | "
+        f"{len(replay.violations)} violations"
+    )
+    print(f"viewer: {saved}")
+    if exported_gif is not None:
+        print(f"gif: {exported_gif}")
+    if opened:
+        print("opened in your browser")
+    elif args.no_open:
+        print("browser not opened (--no-open)")
+    else:
+        print(f"could not open a browser; open this file: {saved}")
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    players = _match_args_to_players(args.first, args.second, args.names)
+    _require_files(_paths(players))
+    names = None if args.names is None else list(args.names)
+    replay = record_match(
+        args.seed,
+        _paths(players),
+        names=names,
+        max_ticks=args.max_ticks,
+        timeout_ms=args.timeout_ms,
+    )
+
+    saved, exported_gif = _export_viewer_outputs(
+        replay,
+        html_path=Path(args.out or f"replays/match-{args.seed}.html"),
+        gif_path=args.gif,
+    )
+    opened = False if args.no_open else _open_replay_in_browser(saved)
+    _report_viewer_outputs(args, replay, saved, exported_gif, opened)
+
+    if args.strict and replay.violations:
+        return 1
+    return 0
+
+
+def _cmd_view(args: argparse.Namespace) -> int:
+    replay = load_replay(args.replay)
+    default_html = Path(args.replay).with_suffix(".html")
+    saved, exported_gif = _export_viewer_outputs(
+        replay,
+        html_path=Path(args.out or default_html),
+        gif_path=args.gif,
+    )
+    opened = False if args.no_open else _open_replay_in_browser(saved)
+    _report_viewer_outputs(args, replay, saved, exported_gif, opened)
     return 0
 
 
@@ -712,6 +815,33 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--strict", action="store_true")
     _add_match_options(record)
     record.set_defaults(func=_cmd_record)
+
+    watch = subparsers.add_parser(
+        "watch", help="record a match and open the animated replay"
+    )
+    watch.add_argument("first", type=Path)
+    watch.add_argument("second", type=Path)
+    watch.add_argument("--seed", type=int, required=True)
+    watch.add_argument("--names", nargs=2, metavar=("NAME0", "NAME1"))
+    watch.add_argument(
+        "--out", type=Path, help="standalone HTML output (default replays/match-SEED.html)"
+    )
+    watch.add_argument("--gif", type=Path, help="also export an animated GIF")
+    watch.add_argument("--no-open", action="store_true")
+    watch.add_argument("--json", action="store_true")
+    watch.add_argument("--strict", action="store_true")
+    _add_match_options(watch)
+    watch.set_defaults(func=_cmd_watch)
+
+    view = subparsers.add_parser(
+        "view", help="open an existing replay JSON in the browser"
+    )
+    view.add_argument("replay", type=Path)
+    view.add_argument("--out", type=Path, help="standalone HTML output")
+    view.add_argument("--gif", type=Path, help="also export an animated GIF")
+    view.add_argument("--no-open", action="store_true")
+    view.add_argument("--json", action="store_true")
+    view.set_defaults(func=_cmd_view)
 
     leaderboard = subparsers.add_parser(
         "leaderboard", help="show persisted standings"

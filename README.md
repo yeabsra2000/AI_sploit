@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All six roadmap steps are implemented. `python -m pytest` currently runs
-**178 tests**.
+**183 tests**.
 
 ## Layout
 
@@ -17,7 +17,7 @@ All six roadmap steps are implemented. `python -m pytest` currently runs
 | `runner/` | Sandboxed subprocess worker, per-tick timeout, action sanitization |
 | `contenders/` | Baseline policies: random, greedy gatherer, aggressive |
 | `eval/` | Round-robin tournament, confidence intervals, leaderboard, metrics |
-| `viewer/` | JSON replay export and a self-contained browser player |
+| `viewer/` | Replay JSON, standalone HTML, GIF export, and self-contained browser player |
 | `arena/` | `python -m arena` CLI, contender generation, batch benchmarks |
 | `tests/` | Engine, runner, contender, eval, CLI, replay, and benchmark tests |
 | `prompts/` | Prompt template for generating new contender policies |
@@ -253,15 +253,36 @@ deterministic, so they do not model run-to-run model variance.
 
 ## Record and watch a replay
 
+The fastest way to watch a match:
+
+```bat
+python -m arena watch contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+```
+
+`watch` runs one sandboxed match, writes a standalone auto-playing HTML file to
+`replays/match-7.html`, and opens it in your default browser. Space plays and
+pauses, Left and Right step one tick, and the slider scrubs the match.
+
+Add `--gif replays/match-7.gif` to also export an animated GIF (requires
+Pillow: `pip install pillow`), or `--no-open` to skip launching the browser.
+
+To re-open an existing replay JSON or export a GIF from it:
+
+```bat
+python -m arena view replays/match-7.json --gif replays/match-7.gif
+```
+
+To only write the replay JSON:
+
 ```bat
 python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 ```
 
-The replay is written to `replays/match-7.json` unless `--out` is given. Open
-`viewer/player.html` in Chrome, click **Open replay**, and choose that file -
-or drag the JSON onto the page. Space plays/pauses, Left/Right step one tick,
-and the slider scrubs the match. The programmatic equivalent is
-`viewer.record_match()` plus `viewer.save_replay()`.
+The replay is written to `replays/match-7.json` unless `--out` is given. You
+can also open `viewer/player.html` in Chrome, click **Open replay**, and choose
+that file - or drag the JSON onto the page. Programmatic equivalents are
+`viewer.record_match()`, `viewer.save_replay()`, `viewer.save_standalone()`,
+and `viewer.render_gif()`.
 
 ## Policy contract
 
