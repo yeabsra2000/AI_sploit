@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All eight roadmap steps are implemented. `python -m pytest` currently runs
-**227 tests**.
+**234 tests**.
 
 ## Current status
 
@@ -16,8 +16,9 @@ All eight roadmap steps are implemented. `python -m pytest` currently runs
 - **Sandbox:** isolated subprocess workers, strict 50 ms per-tick timeout,
   static AST validation, import allowlist, and memory limits on POSIX/Windows.
 - **Evaluation:** round-robin tournaments with both seats, Wilson/bootstrap
-  confidence intervals, clean-match and violation metrics, and reproducible
-  leaderboards.
+  confidence intervals, clean-match and violation metrics, reproducible
+  leaderboards with persistent Elo ratings, and a robustness view that ranks
+  clean execution and rule-shift resilience.
 - **AI pipeline:** prompt generation and OpenAI-compatible model calls,
   static validation, smoke testing, batch benchmarks, and non-regression
   evolutionary improvement.
@@ -60,7 +61,7 @@ python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
 python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 python -m arena spectate contenders/*.py --seeds 1-3 --shift-interval 25
-python -m arena leaderboard leaderboard.json
+python -m arena leaderboard leaderboard.json --robustness
 ```
 
 Add `--json` to any command for machine-readable output. `--strict` makes
@@ -147,7 +148,8 @@ Add `--leaderboard leaderboard.json` to append the tournament (same
 configuration fingerprint grouping as `tournament`); `--seeds 1-20`,
 `--max-ticks`, `--timeout-ms`, `--shift-interval`, `--no-smoke`, `--fail-fast`,
 `--json`, and `--strict` override or extend plan settings. `python -m arena
-leaderboard leaderboard.json` shows standings.
+leaderboard leaderboard.json` shows standings and Elo ratings; add
+`--robustness` for the all-runs robustness table.
 
 ## Evolutionary contender improvement
 
@@ -244,13 +246,29 @@ Append runs with `--leaderboard leaderboard.json`:
 
 ```bat
 python -m arena tournament contenders/*.py --seeds 1-20 --leaderboard leaderboard.json
-python -m arena leaderboard leaderboard.json
+python -m arena leaderboard leaderboard.json --robustness
 ```
 
 Entries are grouped by a configuration fingerprint over contenders, seeds,
 tick limit, timeout, and confidence settings, so different protocols never mix.
 Standings aggregate runs with the same fingerprint. No timestamps are stored,
 so the file is reproducible.
+
+Each standing also carries a persistent Elo `elo` and peak `elo_peak` (initial
+1500, K=32). Elo is recomputed deterministically from the stored entries in
+insertion order: each entry is one simultaneous rating period, wins count as
+1, draws as 0.5, and every opponent in that entry contributes expected score
+based on the current ratings. Because the data is derived from the entries,
+reloading a file or re-running the same runs yields identical ratings. Pass
+`--json` to get the full `ratings` map alongside `standings`.
+
+`--robustness` adds an all-runs table that ranks contenders by code validity,
+clean-match rate, low violation rate, rule-shift win-rate delta (shifted runs
+minus standard runs), match count, and name. Per-contender violation kinds
+(`policy_error`, `timeout`, `invalid_action`, and so on) are stored in each
+entry and summed in the robustness report. Older leaderboard files without
+violation kinds still load and report empty kinds. `--json` always includes
+`ratings` and `robustness`.
 
 ### Reading the uncertainty
 

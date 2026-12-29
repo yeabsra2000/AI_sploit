@@ -49,6 +49,14 @@ Every generated model script must define:
 - Leaderboards group runs by a deterministic configuration fingerprint
   (contenders, seeds, limits, timeout, confidence settings, and nonzero rule
   shift interval) and store no timestamps.
+- Each leaderboard entry records per-contender `violation_kinds` counts when
+  match records are available. Standings include a persistent Elo rating
+  (`elo`, initial 1500, K=32) and peak (`elo_peak`) computed deterministically
+  in entry order as simultaneous rating periods; wins score 1 and draws 0.5.
+- Robustness aggregates all runs per contender by code validity, clean-match
+  rate, violation rate, rule-shift win-rate delta relative to standard runs,
+  and violation kinds. `leaderboard --robustness` shows this table, and
+  `--json` includes `ratings` and `robustness` with `standings`.
 
 ## Replays, Highlights & Live Spectating
 - Replays are versioned JSON frame logs with seed, contenders, winner,

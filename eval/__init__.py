@@ -1,9 +1,13 @@
 """AI Sploit evaluation harness."""
 
 from .leaderboard import (
+    DEFAULT_ELO,
+    DEFAULT_ELO_K,
     LEADERBOARD_VERSION,
+    EloRating,
     Leaderboard,
     LeaderboardEntry,
+    RobustnessRecord,
     Standing,
     config_fingerprint,
 )
@@ -27,14 +31,18 @@ from .tournament import (
 
 __all__ = [
     "DEFAULT_CONFIDENCE",
+    "DEFAULT_ELO",
+    "DEFAULT_ELO_K",
     "DEFAULT_ITERATIONS",
     "LEADERBOARD_VERSION",
     "Contender",
     "ContenderStats",
+    "EloRating",
     "Leaderboard",
     "LeaderboardEntry",
     "MatchRecord",
     "ProgressCallback",
+    "RobustnessRecord",
     "Standing",
     "TournamentReport",
     "bootstrap_mean_ci",

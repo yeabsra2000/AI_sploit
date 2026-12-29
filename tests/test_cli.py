@@ -178,6 +178,74 @@ def test_tournament_persists_report_and_leaderboard(
         "wait_bot",
     }
     assert all(standing["runs"] == 2 for standing in standings)
+    assert all("elo" in standing and "elo_peak" in standing for standing in standings)
+
+    assert set(payload["ratings"]) == {"gather_bot", "wait_bot"}
+    assert all(
+        rating["games"] == 8 and rating["rating"] > 0
+        for rating in payload["ratings"].values()
+    )
+    assert [record["name"] for record in payload["robustness"]] == [
+        "gather_bot",
+        "wait_bot",
+    ]
+    assert all(
+        record["runs"] == 2
+        and record["standard_runs"] == 2
+        and record["shift_runs"] == 0
+        and record["shift_delta"] is None
+        and record["code_valid"] is True
+        for record in payload["robustness"]
+    )
+
+
+def test_leaderboard_cli_shows_ratings_and_robustness(
+    capsys, tmp_path: Path
+) -> None:
+    board = tmp_path / "leaderboard.json"
+    for seeds, shift_interval in (("1", "0"), ("2", "5")):
+        assert (
+            main(
+                [
+                    "tournament",
+                    str(GATHER),
+                    str(WAIT),
+                    "--seeds",
+                    seeds,
+                    "--max-ticks",
+                    "1",
+                    "--shift-interval",
+                    shift_interval,
+                    "--leaderboard",
+                    str(board),
+                ]
+            )
+            == 0
+        )
+        capsys.readouterr()
+
+    assert main(["leaderboard", str(board), "--robustness"]) == 0
+    text = capsys.readouterr().out
+    assert "elo" in text
+    assert "robustness (all runs)" in text
+    assert "shift delta" in text
+    assert "gather_bot" in text
+    assert "wait_bot" in text
+
+    assert main(["leaderboard", str(board), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["configs"]) == 2
+    assert set(payload["ratings"]) == {"gather_bot", "wait_bot"}
+    robustness = {record["name"]: record for record in payload["robustness"]}
+    assert set(robustness) == {"gather_bot", "wait_bot"}
+    for record in robustness.values():
+        assert record["runs"] == 2
+        assert record["standard_runs"] == 1
+        assert record["shift_runs"] == 1
+        assert record["matches"] == 4
+        assert record["violations"] == 0
+        assert record["shift_delta"] is not None
+        assert isinstance(record["violation_kinds"], dict)
 
 
 def test_record_writes_replay(capsys, tmp_path: Path) -> None:

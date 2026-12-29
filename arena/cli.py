@@ -682,11 +682,22 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
     board = Leaderboard.load_or_new(args.path)
     if not board.entries:
         if args.json:
-            print(json.dumps({"configs": [], "standings": {}}))
+            print(
+                json.dumps(
+                    {
+                        "configs": [],
+                        "standings": {},
+                        "ratings": {},
+                        "robustness": [],
+                    }
+                )
+            )
         else:
             print(f"no entries in {args.path}")
         return 0
 
+    ratings = board.ratings()
+    robustness = board.robustness()
     if args.config is not None:
         if args.config not in board.configs():
             raise ValueError(f"unknown config hash: {args.config}")
@@ -704,6 +715,10 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
                 fingerprint: [standing.to_dict() for standing in standings]
                 for fingerprint, standings in groups.items()
             },
+            "ratings": {
+                name: rating.to_dict() for name, rating in ratings.items()
+            },
+            "robustness": [record.to_dict() for record in robustness],
         }
         print(json.dumps(payload, indent=2))
         return 0
@@ -727,6 +742,7 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
                 f"{standing.win_rate:.0%}",
                 f"{standing.avg_score:.1f}",
                 f"{standing.avg_score_diff:+.1f}",
+                f"{standing.elo:.0f}",
                 str(standing.violations),
                 f"{standing.clean_match_rate:.0%}",
                 "yes" if standing.code_valid else "no",
@@ -743,9 +759,54 @@ def _cmd_leaderboard(args: argparse.Namespace) -> int:
                 "win%",
                 "avg",
                 "diff",
+                "elo",
                 "viol",
                 "clean%",
                 "valid",
+            ],
+            rows,
+        )
+        print()
+
+    if args.robustness:
+        print("robustness (all runs)")
+        rows = [
+            [
+                record.name,
+                "yes" if record.code_valid else "no",
+                f"{record.clean_match_rate:.0%}",
+                str(record.violations),
+                f"{record.violation_rate:.4f}",
+                ", ".join(
+                    f"{kind}:{count}"
+                    for kind, count in sorted(record.violation_kinds.items())
+                )
+                or "-",
+                (
+                    "n/a"
+                    if record.shift_delta is None
+                    else f"{record.shift_delta:+.0%}"
+                ),
+                (
+                    "n/a"
+                    if record.shift_win_rate is None
+                    else f"{record.shift_win_rate:.0%}"
+                ),
+                str(record.matches),
+            ]
+            for record in robustness
+        ]
+        _print_table(
+            [
+                "name",
+                "valid",
+                "clean%",
+                "viol",
+                "viol/tick",
+                "kinds",
+                "shift delta",
+                "shift win%",
+                "matches",
             ],
             rows,
         )
@@ -1136,10 +1197,15 @@ def build_parser() -> argparse.ArgumentParser:
     highlights.set_defaults(func=_cmd_highlights)
 
     leaderboard = subparsers.add_parser(
-        "leaderboard", help="show persisted standings"
+        "leaderboard", help="show persisted standings, Elo, and robustness"
     )
     leaderboard.add_argument("path", nargs="?", default="leaderboard.json")
     leaderboard.add_argument("--config", help="only show this config hash")
+    leaderboard.add_argument(
+        "--robustness",
+        action="store_true",
+        help="also show clean-execution and rule-shift resilience across all runs",
+    )
     leaderboard.add_argument("--json", action="store_true")
     leaderboard.set_defaults(func=_cmd_leaderboard)
 
