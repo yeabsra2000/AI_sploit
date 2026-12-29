@@ -32,3 +32,30 @@ Every generated model script must define:
 - Observations expose `rule`, `rule_effects`, and `shift_interval`; metadata
   exposes `active_rule`, `shift_interval`, and `rule_effects`. Replay frames
   record `active_rule` and `shift_interval`.
+
+## Sandbox & Runner
+- Each contender runs in a long-lived isolated subprocess (`python -I -u`) with
+  a per-tick timeout (default `50ms`); timeouts kill and restart the worker.
+- Static AST validation and a runtime import allowlist (`math`, `random`,
+  `heapq`, `collections`, `__future__`) apply to every policy.
+- Memory and process-tree limits apply on POSIX (`RLIMIT_AS`) and Windows (Job
+  Objects). This is a best-effort sandbox, not an OS security boundary.
+
+## Evaluation
+- Tournaments play every pair in both seats across explicit seeds and report
+  win rate, average score, score differential, code validity, violations per
+  tick, clean-match rate, Wilson/bootstrap confidence intervals, and a
+  recommended seed count.
+- Leaderboards group runs by a deterministic configuration fingerprint
+  (contenders, seeds, limits, timeout, confidence settings, and nonzero rule
+  shift interval) and store no timestamps.
+
+## Replays, Highlights & Live Spectating
+- Replays are versioned JSON frame logs with seed, contenders, winner,
+  violations, and optional rule-shift metadata.
+- `viewer/` renders standalone auto-playing HTML and optional GIFs.
+- `highlights` replays selected matches from saved tournament, benchmark, or
+  evolution reports into a gallery, reusing the report's configuration.
+- `spectate` records a deterministic match once and serves frames over a local
+  HTTP server (`/api/meta`, `/api/frame?index=N`, `/api/replay`) to a
+  self-contained browser page.

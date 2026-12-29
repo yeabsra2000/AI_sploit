@@ -6,8 +6,25 @@ sandboxed simulation. The engine is pure and seeded; the runner isolates each
 contender in its own process; the eval harness measures skill and validity
 separately.
 
-All six roadmap steps are implemented. `python -m pytest` currently runs
+All eight roadmap steps are implemented. `python -m pytest` currently runs
 **216 tests**.
+
+## Current status
+
+- **Engine:** deterministic 16x16 grid, seeded maps, combat, gathering, scoring,
+  replays, and optional rule-shift rounds (`gold_rush`, `frenzy`, `famine`, `bloom`).
+- **Sandbox:** isolated subprocess workers, strict 50 ms per-tick timeout,
+  static AST validation, import allowlist, and memory limits on POSIX/Windows.
+- **Evaluation:** round-robin tournaments with both seats, Wilson/bootstrap
+  confidence intervals, clean-match and violation metrics, and reproducible
+  leaderboards.
+- **AI pipeline:** prompt generation and OpenAI-compatible model calls,
+  static validation, smoke testing, batch benchmarks, and non-regression
+  evolutionary improvement.
+- **Viewing:** JSON replays, standalone auto-playing HTML with polished arena
+  visuals (glowing agent orbs, gem resources, beveled walls, trails, and
+  health/energy bars), GIF export, tournament highlight galleries, and a live
+  local web spectator.
 
 ## Layout
 
@@ -109,6 +126,7 @@ directory. `path` entries cannot be combined with generation options.
   "seeds": [1, 2, 3],
   "max_ticks": 200,
   "timeout_ms": 50,
+  "shift_interval": 0,
   "out_dir": "contenders/generated",
   "opponent": "contenders/random_bot.py",
   "smoke": true,
@@ -126,9 +144,9 @@ python -m arena benchmark plan.json --out reports/benchmark.json
 
 Add `--leaderboard leaderboard.json` to append the tournament (same
 configuration fingerprint grouping as `tournament`); `--seeds 1-20`,
-`--max-ticks`, `--timeout-ms`, `--no-smoke`, `--fail-fast`, `--json`, and
-`--strict` override or extend plan settings. `python -m arena leaderboard
-leaderboard.json` shows standings.
+`--max-ticks`, `--timeout-ms`, `--shift-interval`, `--no-smoke`, `--fail-fast`,
+`--json`, and `--strict` override or extend plan settings. `python -m arena
+leaderboard leaderboard.json` shows standings.
 
 ## Evolutionary contender improvement
 
@@ -175,8 +193,8 @@ python -m arena evolve plan.json ^
 - `--leaderboard` appends every generation under existing configuration
   fingerprints.
 - `--no-smoke`, `--fail-fast`, `--require-improvement`, `--force`, `--json`,
-  `--strict`, `--max-ticks`, `--timeout-ms`, `--out-dir`, and `--seeds` are
-  supported.
+  `--strict`, `--max-ticks`, `--timeout-ms`, `--shift-interval`, `--out-dir`,
+  and `--seeds` are supported.
 - Revision failures are isolated per contender unless `continue_on_error` is
   `false` in plan JSON or `--fail-fast` is passed.
 - Champion prefers `code_valid` contenders; among them, ranking is win rate,
@@ -199,6 +217,7 @@ Generated contenders use `strategy`, optional per-contender `model`, plan-level
   ],
   "seeds": [1, 2, 3],
   "max_ticks": 100,
+  "shift_interval": 0,
   "out_dir": "contenders/generated",
   "smoke": true,
   "continue_on_error": true
@@ -331,9 +350,10 @@ Ctrl+C to stop the server. Options:
 - `--shift-interval N` - enable rule shifts in the live match
 - `--json` - print the server metadata as JSON after shutdown
 
-The page has play/pause, tick stepping, a timeline slider, speed control, and a
-live rule badge. Frames are served from `/api/frame?index=N` and metadata from
-`/api/meta`; the full replay is available at `/api/replay`.
+The page has play/pause, tick stepping, a timeline slider, speed control, the
+same polished arena art as the replay player, and a live rule badge. Frames are
+served from `/api/frame?index=N` and metadata from `/api/meta`; the full replay
+is available at `/api/replay`.
 
 ## Rule-shift rounds
 
