@@ -59,3 +59,7 @@ Every generated model script must define:
 - `spectate` records a deterministic match once and serves frames over a local
   HTTP server (`/api/meta`, `/api/frame?index=N`, `/api/replay`) to a
   self-contained browser page.
+- Tournament spectating records every round-robin pairing (both seats for each
+  seed) once and serves `/api/tournament`, `/api/match/<n>/meta`,
+  `/api/match/<n>/frame?index=N`, `/api/match/<n>/replay`, and incremental
+  standings at `/api/standings?through=N` (`-1` gives the empty table).

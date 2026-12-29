@@ -58,6 +58,10 @@ from .spectate import (
     SpectatorSession,
     serve_spectator,
 )
+from .tournament_spectate import (
+    TournamentSpectatorSession,
+    serve_tournament_spectator,
+)
 from .generate import (
     DEFAULT_OPPONENT,
     DEFAULT_OUT_DIR,
@@ -482,47 +486,122 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
 
 def _cmd_spectate(args: argparse.Namespace) -> int:
-    players = _match_args_to_players(args.first, args.second, args.names)
-    _require_files(_paths(players))
-    names = None if args.names is None else list(args.names)
+    contenders = _expand_paths(args.contenders)
+    _require_files(contenders)
+    if args.seeds is not None:
+        if args.seed is not None:
+            raise ValueError(
+                "use either --seed (one match) or --seeds (tournament), not both"
+            )
+        if args.names is not None:
+            raise ValueError(
+                "--names applies to a single match; pass --seeds only with contender names"
+            )
+        seeds = parse_seeds(args.seeds)
+        tournament_mode = True
+    else:
+        if len(contenders) != 2:
+            raise ValueError(
+                "single-match spectating needs two contenders; "
+                "pass --seeds to run a tournament"
+            )
+        if args.seed is None:
+            raise ValueError(
+                "--seed is required for a single match "
+                "(or pass --seeds for a tournament)"
+            )
+        tournament_mode = False
+
+    replay = None
+    session: SpectatorSession | TournamentSpectatorSession
     try:
-        replay = record_match(
-            args.seed,
-            _paths(players),
-            names=names,
-            max_ticks=args.max_ticks,
-            timeout_ms=args.timeout_ms,
-            shift_interval=args.shift_interval,
-        )
-        session = SpectatorSession(replay, tick_ms=args.tick_ms)
+        if tournament_mode:
+            tournament_session = TournamentSpectatorSession.record(
+                contenders,
+                seeds,
+                max_ticks=args.max_ticks,
+                timeout_ms=args.timeout_ms,
+                shift_interval=args.shift_interval,
+                tick_ms=args.tick_ms,
+            )
 
-        def announce(url: str) -> None:
-            if not args.json:
-                print(f"spectating: {url}")
-                if args.duration is not None:
-                    print(f"stopping after {args.duration:g}s")
-                else:
-                    print("press Ctrl+C to stop")
+            def announce(url: str) -> None:
+                if not args.json:
+                    print(f"spectating tournament: {url}")
+                    print(
+                        f"{tournament_session.total_matches} matches | "
+                        f"{len(tournament_session.contenders)} contenders | "
+                        f"seeds {_format_seeds(tournament_session.seeds)}"
+                    )
+                    if args.duration is not None:
+                        print(f"stopping after {args.duration:g}s")
+                    else:
+                        print("press Ctrl+C to stop")
 
-        result = serve_spectator(
-            session,
-            host=args.host,
-            port=args.port,
-            open_browser=not args.no_open,
-            duration=args.duration,
-            on_ready=announce,
-        )
+            result = serve_tournament_spectator(
+                tournament_session,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_open,
+                duration=args.duration,
+                on_ready=announce,
+            )
+            result.update(
+                {
+                    "mode": "tournament",
+                    "contenders": list(tournament_session.contenders),
+                    "seeds": list(tournament_session.seeds),
+                    "violations": sum(
+                        len(match.replay.violations)
+                        for match in tournament_session.matches
+                    ),
+                    "standings": tournament_session.standings(),
+                }
+            )
+        else:
+            players = _match_args_to_players(
+                str(contenders[0]), str(contenders[1]), args.names
+            )
+            _require_files(_paths(players))
+            names = None if args.names is None else list(args.names)
+            replay = record_match(
+                args.seed,
+                _paths(players),
+                names=names,
+                max_ticks=args.max_ticks,
+                timeout_ms=args.timeout_ms,
+                shift_interval=args.shift_interval,
+            )
+            session = SpectatorSession(replay, tick_ms=args.tick_ms)
+
+            def announce(url: str) -> None:
+                if not args.json:
+                    print(f"spectating: {url}")
+                    if args.duration is not None:
+                        print(f"stopping after {args.duration:g}s")
+                    else:
+                        print("press Ctrl+C to stop")
+
+            result = serve_spectator(
+                session,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_open,
+                duration=args.duration,
+                on_ready=announce,
+            )
+            result.update(
+                {
+                    "mode": "single",
+                    "seed": replay.seed,
+                    "winner": replay.winner,
+                    "violations": len(replay.violations),
+                }
+            )
     except (SpectateError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    result.update(
-        {
-            "seed": replay.seed,
-            "winner": replay.winner,
-            "violations": len(replay.violations),
-        }
-    )
     if args.json:
         print(json.dumps(result, indent=2))
     else:
@@ -533,7 +612,7 @@ def _cmd_spectate(args: argparse.Namespace) -> int:
         else:
             print(f"open this URL in your browser: {result['url']}")
 
-    if args.strict and replay.violations:
+    if args.strict and result["violations"]:
         return 1
     return 0
 
@@ -983,11 +1062,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     spectate = subparsers.add_parser(
         "spectate",
-        help="serve a live match viewer over a local web server",
+        help="serve a live match or tournament viewer over a local web server",
     )
-    spectate.add_argument("first", type=Path)
-    spectate.add_argument("second", type=Path)
-    spectate.add_argument("--seed", type=int, required=True)
+    spectate.add_argument(
+        "contenders",
+        nargs="+",
+        type=Path,
+        help="two policy files for one match, or 2+ with --seeds for a tournament",
+    )
+    spectate.add_argument("--seed", type=int, help="seed for a single match")
+    spectate.add_argument(
+        "--seeds",
+        help="run a tournament with these seeds, e.g. 1-3 (plays both seats)",
+    )
     spectate.add_argument("--names", nargs=2, metavar=("NAME0", "NAME1"))
     spectate.add_argument("--host", default=DEFAULT_HOST)
     spectate.add_argument(

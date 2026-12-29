@@ -301,7 +301,44 @@ SPECTATE_HTML = """<!doctype html>
   .rule-pill[data-rule="frenzy"] { color: #f87171; background: rgba(248, 113, 113, 0.1); }
   .rule-pill[data-rule="famine"] { color: var(--violet); background: rgba(192, 132, 252, 0.1); }
   .rule-pill[data-rule="bloom"] { color: var(--good); background: rgba(52, 211, 153, 0.1); }
-  .winner-line { min-height: 17px; font-size: 12px; font-weight: 700; color: var(--gold); letter-spacing: 0.02em; }
+  .winner-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+  .winner-line { flex: 1; font-size: 12px; font-weight: 700; color: var(--gold); letter-spacing: 0.02em; }
+  #next { padding: 4px 9px; font-size: 11px; font-weight: 700; color: var(--gold); border-color: rgba(251, 191, 36, 0.4); }
+  .matchline {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 10px;
+    padding: 9px 12px;
+    line-height: 1.45;
+  }
+  .standings {
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(17, 29, 51, 0.92), rgba(11, 19, 35, 0.92));
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .standings-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .standings-head span:last-child { font-weight: 500; letter-spacing: 0.02em; text-transform: none; font-size: 10px; }
+  .standings table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .standings th, .standings td { padding: 4px 3px; text-align: right; white-space: nowrap; }
+  .standings th { color: var(--muted); font-weight: 600; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; border-bottom: 1px solid var(--line); }
+  .standings th:nth-child(2), .standings td:nth-child(2) { text-align: left; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+  .standings tbody tr:first-child td { color: var(--text); font-weight: 700; }
+  .standings tbody tr:first-child td:nth-child(2) { color: var(--gold); }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
   .buttons { display: flex; gap: 8px; align-items: center; }
   button, select {
@@ -344,7 +381,7 @@ SPECTATE_HTML = """<!doctype html>
 </head>
 <body>
 <header>
-  <div class="brand">AI<span>SPLOIT</span><em>Live Spectate</em></div>
+  <div class="brand">AI<span>SPLOIT</span><em id="mode-label">Live Spectate</em></div>
   <div class="meta" id="meta">Connecting to match...</div>
   <div class="live">LIVE</div>
 </header>
@@ -356,11 +393,15 @@ SPECTATE_HTML = """<!doctype html>
 
   <aside class="side">
     <div class="status" id="status">Loading live match...</div>
+    <div class="matchline" id="matchline" hidden></div>
     <div class="scoreboard" id="scoreboard"></div>
 
     <div class="controls">
       <div class="tickline"><span id="tick">Tick 0 / 0</span><span class="rule-pill" id="rule" data-rule="standard">standard</span></div>
-      <div class="winner-line" id="winner"></div>
+      <div class="winner-row">
+        <div class="winner-line" id="winner"></div>
+        <button id="next" type="button" hidden>Next match</button>
+      </div>
       <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Match timeline">
       <div class="buttons">
         <button id="back" type="button" title="Previous tick">&#9664;</button>
@@ -375,6 +416,14 @@ SPECTATE_HTML = """<!doctype html>
       </div>
     </div>
 
+    <div class="standings" id="standings-card" hidden>
+      <div class="standings-head"><span>Standings</span><span id="standings-progress"></span></div>
+      <table>
+        <thead><tr><th>#</th><th>contender</th><th>W</th><th>L</th><th>D</th><th>pts</th><th>diff</th><th>viol</th></tr></thead>
+        <tbody id="standings-body"></tbody>
+      </table>
+    </div>
+
     <div class="legend">
       <span><i class="swatch" style="background:#26344d"></i>Wall</span>
       <span><i class="swatch" style="background:#0c192c"></i>Floor</span>
@@ -383,7 +432,7 @@ SPECTATE_HTML = """<!doctype html>
       <span><i class="swatch" style="background:#38bdf8"></i>Agent 0</span>
       <span><i class="swatch" style="background:#fb7185"></i>Agent 1</span>
     </div>
-    <p class="hint">Frames are streamed live from the local match server. Space: play / pause. Left and Right: step one tick.</p>
+    <p class="hint" id="hint">Frames are streamed live from the local match server. Space: play / pause. Left and Right: step one tick.</p>
   </aside>
 </main>
 
@@ -404,6 +453,13 @@ SPECTATE_HTML = """<!doctype html>
   const backButton = document.querySelector("#back");
   const forwardButton = document.querySelector("#forward");
   const speedSelect = document.querySelector("#speed");
+  const modeLabel = document.querySelector("#mode-label");
+  const matchLine = document.querySelector("#matchline");
+  const nextButton = document.querySelector("#next");
+  const standingsCard = document.querySelector("#standings-card");
+  const standingsBody = document.querySelector("#standings-body");
+  const standingsProgress = document.querySelector("#standings-progress");
+  const hintLabel = document.querySelector("#hint");
 
   const AGENT_STYLE = [
     { base: "#38bdf8", light: "#bae6fd", dark: "#0369a1", glow: "56,189,248" },
@@ -417,7 +473,11 @@ SPECTATE_HTML = """<!doctype html>
     playing: false,
     timer: null,
     cache: new Map(),
-    token: 0
+    token: 0,
+    tournament: null,
+    matchIndex: 0,
+    doneMatch: -1,
+    advanceTimer: null
   };
 
   async function fetchJson(url) {
@@ -456,6 +516,25 @@ SPECTATE_HTML = """<!doctype html>
     playButton.textContent = "Play";
   }
 
+  function clearAdvance() {
+    if (state.advanceTimer !== null) {
+      clearTimeout(state.advanceTimer);
+      state.advanceTimer = null;
+    }
+  }
+
+  function metaUrl() {
+    return state.tournament
+      ? "/api/match/" + state.matchIndex + "/meta"
+      : "/api/meta";
+  }
+
+  function frameUrl(index) {
+    return state.tournament
+      ? "/api/match/" + state.matchIndex + "/frame?index=" + index
+      : "/api/frame?index=" + index;
+  }
+
   function pace() {
     const speed = Number(speedSelect.value) || 1;
     return Math.max(10, Math.floor(state.meta.tick_ms / speed));
@@ -478,6 +557,7 @@ SPECTATE_HTML = """<!doctype html>
 
   async function play() {
     if (!state.meta || !state.frame) return;
+    clearAdvance();
     if (state.index >= state.meta.last_index) await showIndex(0);
     state.playing = true;
     playButton.textContent = "Pause";
@@ -494,7 +574,7 @@ SPECTATE_HTML = """<!doctype html>
     const token = ++state.token;
     let payload = state.cache.get(clamped);
     if (!payload) {
-      payload = await fetchJson("/api/frame?index=" + clamped);
+      payload = await fetchJson(frameUrl(clamped));
       state.cache.set(clamped, payload);
     }
     if (token !== state.token) return;
@@ -918,20 +998,150 @@ SPECTATE_HTML = """<!doctype html>
     statusLabel.textContent = (frame.done ? "Match complete" : "Live replay") +
       " | " + state.meta.violations + " violation" +
       (state.meta.violations === 1 ? "" : "s");
+    if (frame.done) handleMatchDone();
+  }
+
+  function formatSeeds(seeds) {
+    if (!Array.isArray(seeds) || seeds.length === 0) return "";
+    const parts = [];
+    let start = seeds[0];
+    let previous = seeds[0];
+    for (let i = 1; i < seeds.length; i += 1) {
+      if (seeds[i] === previous + 1) {
+        previous = seeds[i];
+        continue;
+      }
+      parts.push(start === previous ? String(start) : start + "-" + previous);
+      start = previous = seeds[i];
+    }
+    parts.push(start === previous ? String(start) : start + "-" + previous);
+    return parts.join(",");
+  }
+
+  function updateMetaLabel(meta) {
+    const shiftText = meta.shift_interval
+      ? " | rule shift every " + meta.shift_interval + " ticks"
+      : "";
+    if (state.tournament) {
+      metaLabel.textContent =
+        state.tournament.contenders.length + " contenders | " +
+        state.tournament.match_count + " matches | seeds " +
+        formatSeeds(state.tournament.seeds) + shiftText;
+      return;
+    }
+    metaLabel.textContent = "seed " + meta.seed + " | max " + meta.max_ticks +
+      " ticks" + shiftText + " | " + meta.contenders[0] + " vs " + meta.contenders[1];
+  }
+
+  function renderStandings(rows, through) {
+    standingsBody.innerHTML = "";
+    rows.forEach((row, position) => {
+      const tr = document.createElement("tr");
+      const values = [
+        String(position + 1),
+        row.name,
+        String(row.wins),
+        String(row.losses),
+        String(row.draws),
+        String(row.score),
+        (row.score_diff > 0 ? "+" : "") + row.score_diff,
+        String(row.violations)
+      ];
+      values.forEach((value, index) => {
+        const td = document.createElement("td");
+        td.textContent = value;
+        if (index === 1) td.title = row.name;
+        tr.appendChild(td);
+      });
+      standingsBody.appendChild(tr);
+    });
+    standingsProgress.textContent = through < 0
+      ? "before first match"
+      : "after match " + (through + 1);
+  }
+
+  async function refreshStandings(through) {
+    const payload = await fetchJson("/api/standings?through=" + through);
+    renderStandings(payload.standings, through);
+  }
+
+  async function startTournamentMatch(index) {
+    clearAdvance();
+    pause();
+    state.matchIndex = index;
+    state.doneMatch = -1;
+    state.cache = new Map();
+    state.token += 1;
+    state.frame = null;
+    const meta = await fetchJson(metaUrl());
+    state.meta = meta;
+    slider.min = "0";
+    slider.max = String(meta.last_index);
+    slider.value = "0";
+    matchLine.hidden = false;
+    matchLine.textContent = "Match " + (index + 1) + " / " + meta.match_count +
+      " | seed " + meta.seed + " | " + meta.contenders[0] + " vs " + meta.contenders[1];
+    updateMetaLabel(meta);
+    nextButton.hidden = true;
+    await showIndex(0);
+    play();
+  }
+
+  async function nextMatch() {
+    if (!state.tournament) return;
+    if (state.matchIndex >= state.tournament.match_count - 1) return;
+    try {
+      await startTournamentMatch(state.matchIndex + 1);
+    } catch (error) {
+      statusLabel.textContent = "Could not load next match: " + error.message;
+      pause();
+    }
+  }
+
+  function handleMatchDone() {
+    if (!state.tournament || state.doneMatch === state.matchIndex) return;
+    state.doneMatch = state.matchIndex;
+    refreshStandings(state.matchIndex).catch((error) => {
+      statusLabel.textContent = "Standings error: " + error.message;
+    });
+    const violations = state.meta.violations;
+    const violationText = violations + " violation" + (violations === 1 ? "" : "s");
+    if (state.matchIndex >= state.tournament.match_count - 1) {
+      statusLabel.textContent = "Tournament complete | " + violationText;
+      nextButton.hidden = true;
+      return;
+    }
+    statusLabel.textContent = "Match complete | " + violationText + " | next match soon";
+    nextButton.hidden = false;
+    state.advanceTimer = setTimeout(() => {
+      state.advanceTimer = null;
+      nextMatch();
+    }, 3200);
+  }
+
+  async function startTournament(overview) {
+    state.tournament = overview;
+    modeLabel.textContent = "Live Tournament";
+    document.title = "AI Sploit Live Tournament";
+    standingsCard.hidden = false;
+    hintLabel.textContent = "Frames stream live from the local tournament server. Matches advance automatically; use Next match to skip ahead. Space: play / pause. Left and Right: step one tick.";
+    await refreshStandings(-1);
+    await startTournamentMatch(0);
   }
 
   async function start() {
     try {
+      const tournamentResponse = await fetch("/api/tournament", { cache: "no-store" });
+      if (tournamentResponse.ok) {
+        await startTournament(await tournamentResponse.json());
+        return;
+      }
       const meta = await fetchJson("/api/meta");
       state.meta = meta;
       slider.min = "0";
       slider.max = String(meta.last_index);
       slider.value = "0";
-      const shiftText = meta.shift_interval
-        ? " | rule shift every " + meta.shift_interval + " ticks"
-        : "";
-      metaLabel.textContent = "seed " + meta.seed + " | max " + meta.max_ticks +
-        " ticks" + shiftText + " | " + meta.contenders[0] + " vs " + meta.contenders[1];
+      updateMetaLabel(meta);
       await showIndex(0);
       play();
     } catch (error) {
@@ -942,9 +1152,10 @@ SPECTATE_HTML = """<!doctype html>
   }
 
   playButton.addEventListener("click", toggle);
-  backButton.addEventListener("click", () => { pause(); showIndex(state.index - 1); });
-  forwardButton.addEventListener("click", () => { pause(); showIndex(state.index + 1); });
-  slider.addEventListener("input", () => { pause(); showIndex(Number(slider.value)); });
+  nextButton.addEventListener("click", () => { clearAdvance(); pause(); nextMatch(); });
+  backButton.addEventListener("click", () => { clearAdvance(); pause(); showIndex(state.index - 1); });
+  forwardButton.addEventListener("click", () => { clearAdvance(); pause(); showIndex(state.index + 1); });
+  slider.addEventListener("input", () => { clearAdvance(); pause(); showIndex(Number(slider.value)); });
   speedSelect.addEventListener("change", () => { if (state.playing) { pause(); play(); } });
 
   window.addEventListener("keydown", (event) => {
@@ -954,10 +1165,12 @@ SPECTATE_HTML = """<!doctype html>
       toggle();
     } else if (event.code === "ArrowRight") {
       event.preventDefault();
+      clearAdvance();
       pause();
       showIndex(state.index + 1);
     } else if (event.code === "ArrowLeft") {
       event.preventDefault();
+      clearAdvance();
       pause();
       showIndex(state.index - 1);
     }

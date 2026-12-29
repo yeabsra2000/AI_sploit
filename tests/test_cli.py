@@ -14,6 +14,7 @@ from viewer import load_replay, record_match, save_replay
 FIXTURES = Path(__file__).parent / "fixtures"
 GATHER = FIXTURES / "gather_bot.py"
 WAIT = FIXTURES / "wait_bot.py"
+RANDOM = Path(__file__).parents[1] / "contenders" / "random_bot.py"
 RAISE = FIXTURES / "raise_bot.py"
 BAD_IMPORT = FIXTURES / "bad_import_bot.py"
 
@@ -259,6 +260,87 @@ def test_spectate_cli_serves_live_frames(capsys) -> None:
     assert payload["frames"] == 2
     assert payload["opened"] is False
     assert payload["violations"] == 0
+    assert payload["mode"] == "single"
+
+
+def test_spectate_cli_serves_live_tournament(capsys) -> None:
+    code = main(
+        [
+            "spectate",
+            str(GATHER),
+            str(WAIT),
+            str(RANDOM),
+            "--seeds",
+            "1",
+            "--max-ticks",
+            "1",
+            "--port",
+            "0",
+            "--tick-ms",
+            "10",
+            "--duration",
+            "0.05",
+            "--no-open",
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "tournament"
+    assert payload["url"].startswith("http://127.0.0.1:")
+    assert payload["contenders"] == ["gather_bot", "wait_bot", "random_bot"]
+    assert payload["seeds"] == [1]
+    assert payload["matches"] == 6
+    assert payload["frames"] == 12
+    assert payload["opened"] is False
+    assert payload["violations"] == 0
+    assert len(payload["standings"]) == 3
+    assert all(row["matches"] == 4 for row in payload["standings"])
+
+
+def test_spectate_cli_validates_mode_options(capsys) -> None:
+    code = main(
+        [
+            "spectate",
+            str(GATHER),
+            str(WAIT),
+            str(RANDOM),
+            "--max-ticks",
+            "1",
+        ]
+    )
+    assert code == 2
+    assert "single-match spectating needs two contenders" in capsys.readouterr().err
+
+    code = main(
+        [
+            "spectate",
+            str(GATHER),
+            str(WAIT),
+            "--seed",
+            "1",
+            "--seeds",
+            "1",
+        ]
+    )
+    assert code == 2
+    assert "use either --seed" in capsys.readouterr().err
+
+    code = main(
+        [
+            "spectate",
+            str(GATHER),
+            str(WAIT),
+            "--seeds",
+            "1",
+            "--names",
+            "One",
+            "Two",
+        ]
+    )
+    assert code == 2
+    assert "--names applies to a single match" in capsys.readouterr().err
 
 
 def test_watch_writes_standalone_replay_and_opens_it(

@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All eight roadmap steps are implemented. `python -m pytest` currently runs
-**216 tests**.
+**227 tests**.
 
 ## Current status
 
@@ -24,7 +24,7 @@ All eight roadmap steps are implemented. `python -m pytest` currently runs
 - **Viewing:** JSON replays, standalone auto-playing HTML with polished arena
   visuals (glowing agent orbs, gem resources, beveled walls, trails, and
   health/energy bars), GIF export, tournament highlight galleries, and a live
-  local web spectator.
+  local web spectator for both single matches and running tournaments.
 
 ## Layout
 
@@ -35,7 +35,7 @@ All eight roadmap steps are implemented. `python -m pytest` currently runs
 | `contenders/` | Baseline policies: random, greedy gatherer, aggressive |
 | `eval/` | Round-robin tournament, confidence intervals, leaderboard, metrics |
 | `viewer/` | Replay JSON, standalone HTML, GIF export, and self-contained browser player |
-| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks, evolution, highlights, live spectating |
+| `arena/` | `python -m arena` CLI, contender generation, batch benchmarks, evolution, highlights, live match and tournament spectating |
 | `tests/` | Engine, runner, contender, eval, CLI, replay, benchmark, evolve, highlight, and spectate tests |
 | `prompts/` | Prompt template for generating new contender policies |
 | `AGENTS.md` / `SPEC.md` / `ROADMAP.md` | Project rules, contract, checklist |
@@ -59,6 +59,7 @@ python -m arena run contenders/greedy_gatherer.py contenders/aggressive_bot.py -
 python -m arena tournament contenders/*.py --seeds 1-20 --out reports/run.json
 python -m arena record contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
 python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot.py --seed 7
+python -m arena spectate contenders/*.py --seeds 1-3 --shift-interval 25
 python -m arena leaderboard leaderboard.json
 ```
 
@@ -340,20 +341,43 @@ python -m arena spectate contenders/greedy_gatherer.py contenders/aggressive_bot
 
 `spectate` records the deterministic match once, then streams frames one tick
 at a time from `http://127.0.0.1:8765/` to a self-contained browser page. Press
-Ctrl+C to stop the server. Options:
+Ctrl+C to stop the server.
 
+Pass `--seeds` and two or more contenders to spectate a full tournament:
+
+```bat
+python -m arena spectate contenders/*.py --seeds 1-3 --shift-interval 25
+```
+
+Tournament mode records every pairing in both seats for each seed, then
+auto-advances through the match queue. The page shows the match number,
+live standings after each completed match, and a **Next match** button to skip
+the 3.2-second pause between matches. The last match leaves the final table on
+screen. The same page is used for both modes; it detects tournament mode from
+`/api/tournament`.
+
+Options:
+
+- `--seed N` - seed for a single match (requires exactly two contenders)
+- `--seeds SPEC` - run a tournament with these seeds, e.g. `1-3`; plays every
+  pair in both seats and rejects `--names`
+- `--names NAME0 NAME1` - display names for a single match
 - `--port N` - local port (`0` picks a free port), default `8765`
 - `--host HOST` - bind address, default `127.0.0.1`
 - `--tick-ms N` - milliseconds between ticks at 1x speed, default `200`
 - `--duration SECONDS` - stop automatically after a fixed time
 - `--no-open` - do not launch the browser
-- `--shift-interval N` - enable rule shifts in the live match
-- `--json` - print the server metadata as JSON after shutdown
+- `--shift-interval N` - enable rule shifts in the live match or tournament
+- `--json` - print the server summary as JSON after shutdown
 
 The page has play/pause, tick stepping, a timeline slider, speed control, the
-same polished arena art as the replay player, and a live rule badge. Frames are
-served from `/api/frame?index=N` and metadata from `/api/meta`; the full replay
-is available at `/api/replay`.
+same polished arena art as the replay player, and a live rule badge. Single
+match frames come from `/api/frame?index=N` and metadata from `/api/meta`.
+Tournament endpoints are `/api/tournament` (overview and queue),
+`/api/match/<n>/meta`, `/api/match/<n>/frame?index=N`,
+`/api/match/<n>/replay`, and `/api/standings?through=N` (standings after
+matches `0..N`; `-1` is the empty table). The full single-match replay is at
+`/api/replay`.
 
 ## Rule-shift rounds
 
