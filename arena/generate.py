@@ -10,9 +10,11 @@ Model calls are outside the simulation engine; the engine stays pure.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -30,6 +32,72 @@ PROMPT_PATH = PROJECT_ROOT / "prompts" / "contender_prompt.md"
 DEFAULT_OUT_DIR = PROJECT_ROOT / "contenders"
 DEFAULT_OPPONENT = PROJECT_ROOT / "contenders" / "random_bot.py"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+DEFAULT_REQUEST_TIMEOUT = 180.0
+DEFAULT_MAX_RETRIES = 2
+DEFAULT_RETRY_BACKOFF = 1.0
+RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    """Defaults for a built-in OpenAI-compatible provider preset."""
+
+    name: str
+    base_url: str
+    key_env: tuple[str, ...]
+    model_env: tuple[str, ...]
+    default_model: str | None = None
+    requires_key: bool = True
+
+
+PROVIDERS: dict[str, ProviderConfig] = {
+    "openai": ProviderConfig(
+        name="openai",
+        base_url=DEFAULT_BASE_URL,
+        key_env=("ARENA_API_KEY", "OPENAI_API_KEY"),
+        model_env=("ARENA_MODEL",),
+    ),
+    "gemini": ProviderConfig(
+        name="gemini",
+        base_url=GEMINI_BASE_URL,
+        key_env=("ARENA_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        model_env=("ARENA_MODEL", "GEMINI_MODEL"),
+        default_model="gemini-flash-lite-latest",
+    ),
+    "groq": ProviderConfig(
+        name="groq",
+        base_url=GROQ_BASE_URL,
+        key_env=("ARENA_API_KEY", "GROQ_API_KEY"),
+        model_env=("ARENA_MODEL", "GROQ_MODEL"),
+    ),
+    "openrouter": ProviderConfig(
+        name="openrouter",
+        base_url=OPENROUTER_BASE_URL,
+        key_env=("ARENA_API_KEY", "OPENROUTER_API_KEY"),
+        model_env=("ARENA_MODEL", "OPENROUTER_MODEL"),
+    ),
+    "ollama": ProviderConfig(
+        name="ollama",
+        base_url=OLLAMA_BASE_URL,
+        key_env=("ARENA_API_KEY",),
+        model_env=("ARENA_MODEL", "OLLAMA_MODEL"),
+        requires_key=False,
+    ),
+}
+PROVIDER_NAMES = tuple(PROVIDERS)
+
+
+def _first_env(names: Sequence[str]) -> str | None:
+    for name in names:
+        value = os.environ.get(name)
+        if value:
+            return value
+    return None
+
 
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 FENCE_PATTERN = re.compile(r"```(?:python|py)?[ \t]*\r?\n(.*?)```", re.DOTALL)
@@ -189,48 +257,100 @@ class OpenAICompatibleClient:
     def __init__(
         self,
         model: str,
-        api_key: str,
+        api_key: str | None = None,
         *,
         base_url: str = DEFAULT_BASE_URL,
-        timeout: float = 60.0,
+        timeout: float = DEFAULT_REQUEST_TIMEOUT,
         max_tokens: int = 4096,
         temperature: float = 0.2,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_backoff: float = DEFAULT_RETRY_BACKOFF,
     ) -> None:
         if not model:
             raise GenerationError("model is required")
-        if not api_key:
-            raise GenerationError("API key is required")
-        if timeout <= 0:
-            raise GenerationError("timeout must be positive")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise GenerationError("timeout must be a positive number")
         if max_tokens <= 0:
             raise GenerationError("max_tokens must be positive")
+        if (
+            isinstance(max_retries, bool)
+            or not isinstance(max_retries, int)
+            or max_retries < 0
+        ):
+            raise GenerationError("max_retries must be a non-negative integer")
+        if (
+            isinstance(retry_backoff, bool)
+            or not isinstance(retry_backoff, (int, float))
+            or not math.isfinite(retry_backoff)
+            or retry_backoff < 0
+        ):
+            raise GenerationError("retry_backoff must be a non-negative number")
 
         self.model = model
-        self.api_key = api_key
+        self.api_key = api_key or None
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.max_retries = max_retries
+        self.retry_backoff = float(retry_backoff)
 
     @classmethod
     def from_env(
         cls,
         *,
+        provider: str = "openai",
         model: str | None = None,
         base_url: str | None = None,
     ) -> "OpenAICompatibleClient":
-        api_key = os.environ.get("ARENA_API_KEY") or os.environ.get("OPENAI_API_KEY")
-        if not api_key:
+        provider_name = (provider or "openai").strip().lower()
+        config = PROVIDERS.get(provider_name)
+        if config is None:
+            choices = ", ".join(PROVIDER_NAMES)
             raise GenerationError(
-                "set ARENA_API_KEY (or OPENAI_API_KEY) to call a model"
+                f"unknown provider {provider!r} (choose from {choices})"
             )
-        resolved_model = model or os.environ.get("ARENA_MODEL")
+
+        api_key = _first_env(config.key_env)
+        if config.requires_key and not api_key:
+            env_names = " or ".join(config.key_env)
+            raise GenerationError(
+                f"set {env_names} to call the {config.name} provider"
+            )
+        resolved_model = (
+            model or _first_env(config.model_env) or config.default_model
+        )
         if not resolved_model:
             raise GenerationError("set --model or ARENA_MODEL to choose a model")
         resolved_base = (
-            base_url or os.environ.get("ARENA_BASE_URL") or DEFAULT_BASE_URL
+            base_url
+            or os.environ.get("ARENA_BASE_URL")
+            or config.base_url
         )
-        return cls(resolved_model, api_key, base_url=resolved_base)
+        timeout = DEFAULT_REQUEST_TIMEOUT
+        raw_timeout = os.environ.get("ARENA_REQUEST_TIMEOUT")
+        if raw_timeout:
+            try:
+                timeout = float(raw_timeout)
+            except ValueError as exc:
+                raise GenerationError(
+                    "ARENA_REQUEST_TIMEOUT must be a positive number"
+                ) from exc
+            if not math.isfinite(timeout) or timeout <= 0:
+                raise GenerationError(
+                    "ARENA_REQUEST_TIMEOUT must be a positive number"
+                )
+        return cls(
+            resolved_model,
+            api_key,
+            base_url=resolved_base,
+            timeout=timeout,
+        )
 
     def payload(self, messages: Sequence[dict]) -> dict:
         return {
@@ -242,25 +362,37 @@ class OpenAICompatibleClient:
 
     def generate(self, messages: Sequence[dict]) -> str:
         body = json.dumps(self.payload(messages)).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
+            headers=headers,
             method="POST",
         )
 
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                raw = response.read(2_000_000)
-        except urllib.error.HTTPError as exc:
-            raise GenerationError(
-                f"model request failed with HTTP {exc.code}"
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise GenerationError(f"model request failed: {exc}") from exc
+        for attempt in range(self.max_retries + 1):
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=self.timeout
+                ) as response:
+                    raw = response.read(2_000_000)
+                break
+            except urllib.error.HTTPError as exc:
+                if (
+                    exc.code in RETRYABLE_HTTP_STATUS
+                    and attempt < self.max_retries
+                ):
+                    delay = self.retry_backoff * (2 ** attempt)
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
+                raise GenerationError(
+                    f"model request failed with HTTP {exc.code}"
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise GenerationError(f"model request failed: {exc}") from exc
 
         try:
             data = json.loads(raw)

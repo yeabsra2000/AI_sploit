@@ -21,6 +21,20 @@ Every generated model script must define:
   - `{"type": "wait"}`
 - Allowed imports: standard library safe math/data modules only (`math`, `random`, `heapq`, `collections`). No network, OS, file, or subprocess access.
 
+## Generation Providers
+- `generate --provider` supports OpenAI-compatible presets: `openai`,
+  `gemini`, `groq`, `openrouter`, and keyless local `ollama`.
+- Provider keys come from `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `GROQ_API_KEY`,
+  `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, or the shared `ARENA_API_KEY`
+  override. `ARENA_MODEL` and `ARENA_BASE_URL` override preset defaults.
+- The Gemini preset defaults to `gemini-flash-lite-latest` and the Gemini
+  OpenAI-compatible endpoint. `ARENA_REQUEST_TIMEOUT` sets the request timeout
+  (default `180` seconds). Transient HTTP responses (408, 425, 429, 500, 502,
+  503, 504) are retried up to twice with exponential backoff.
+- All generated policies still pass static validation, fenced-block
+  extraction, smoke testing, and optional clean-match enforcement before
+  installation.
+
 ## Rule Shifts (optional)
 - Matches may set `shift_interval` (default `0`, disabled). When `N > 0`, the
   active rule is derived from `seed` and `tick // N`; segment `0` is always

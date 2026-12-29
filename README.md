@@ -7,7 +7,7 @@ contender in its own process; the eval harness measures skill and validity
 separately.
 
 All eight roadmap steps are implemented. `python -m pytest` currently runs
-**234 tests**.
+**241 tests**.
 
 ## Current status
 
@@ -19,9 +19,10 @@ All eight roadmap steps are implemented. `python -m pytest` currently runs
   confidence intervals, clean-match and violation metrics, reproducible
   leaderboards with persistent Elo ratings, and a robustness view that ranks
   clean execution and rule-shift resilience.
-- **AI pipeline:** prompt generation and OpenAI-compatible model calls,
-  static validation, smoke testing, batch benchmarks, and non-regression
-  evolutionary improvement.
+- **AI pipeline:** prompt generation and OpenAI-compatible model calls with
+  free/local provider presets (Gemini, Ollama, Groq, OpenRouter), static
+  validation, smoke testing, batch benchmarks, and non-regression evolutionary
+  improvement.
 - **Viewing:** JSON replays, standalone auto-playing HTML with polished arena
   visuals (glowing agent orbs, gem resources, beveled walls, trails, and
   health/energy bars), GIF export, tournament highlight galleries, and a live
@@ -87,17 +88,38 @@ python -m arena generate my_bot --from my_policy.py
 python -m arena generate my_bot --from -
 ```
 
-Call an OpenAI-compatible endpoint:
+Call a model through a provider preset (no paid key required):
+
+| Provider | Key environment variable | Default base URL | Notes |
+|---|---|---|---|
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` | Free-tier Google AI Studio key; default model `gemini-flash-lite-latest` |
+| `ollama` | none | `http://127.0.0.1:11434/v1` | Fully local; set `--model` or `OLLAMA_MODEL` |
+| `groq` | `GROQ_API_KEY` | `https://api.groq.com/openai/v1` | Free-tier key; set `--model` or `GROQ_MODEL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` | Use a current `:free` model id |
+| `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1` | Paid or any compatible endpoint via `--base-url` |
+
+`ARENA_API_KEY`, `ARENA_MODEL`, and `ARENA_BASE_URL` override the selected
+preset. `ARENA_REQUEST_TIMEOUT` sets the request timeout in seconds (default
+`180`). Transient HTTP responses (408, 425, 429, 500, 502, 503, 504) are
+retried twice with exponential backoff.
 
 ```bat
-set ARENA_API_KEY=...
-set ARENA_MODEL=...
-python -m arena generate my_bot --provider openai --strategy "contest resources early"
+python -m arena generate my_bot --provider gemini --strategy "contest resources early"
+python -m arena generate local_bot --provider ollama --model qwen2.5-coder:7b --strategy "gather and kite"
+python -m arena generate free_bot --provider openrouter --model <current-free-model-id> --strategy "control the center"
 ```
 
-`ARENA_BASE_URL` defaults to `https://api.openai.com/v1`, so it can also point
-at a local or hosted compatible server. Model responses must contain exactly
-one fenced Python block.
+For `benchmark` and `evolve` plans, point the generic `ARENA_*` variables at
+the provider. For example, with the free Gemini key:
+
+```bat
+set ARENA_API_KEY=%GEMINI_API_KEY%
+set ARENA_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+set ARENA_MODEL=gemini-flash-lite-latest
+python -m arena benchmark plan.json
+```
+
+Model responses must contain exactly one fenced Python block.
 
 Every policy is static-validated before it is written. The default smoke match
 is seed 1 against `contenders/random_bot.py`; override with `--opponent`,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 
@@ -172,18 +173,122 @@ def test_require_source_or_client() -> None:
         generate_contender("demo_bot", out_dir="unused")
 
 
+PROVIDER_ENV = (
+    "ARENA_API_KEY",
+    "ARENA_MODEL",
+    "ARENA_BASE_URL",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GEMINI_MODEL",
+    "GROQ_API_KEY",
+    "GROQ_MODEL",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_MODEL",
+    "OLLAMA_MODEL",
+)
+
+
+def _clear_provider_env(monkeypatch) -> None:
+    for name in PROVIDER_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_client_from_env_requires_key(monkeypatch) -> None:
-    monkeypatch.delenv("ARENA_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _clear_provider_env(monkeypatch)
     with pytest.raises(GenerationError):
         OpenAICompatibleClient.from_env()
+    with pytest.raises(GenerationError):
+        OpenAICompatibleClient.from_env(provider="gemini")
 
 
 def test_client_from_env_requires_model(monkeypatch) -> None:
+    _clear_provider_env(monkeypatch)
     monkeypatch.setenv("ARENA_API_KEY", "test-key")
-    monkeypatch.delenv("ARENA_MODEL", raising=False)
     with pytest.raises(GenerationError):
         OpenAICompatibleClient.from_env()
+    with pytest.raises(GenerationError):
+        OpenAICompatibleClient.from_env(provider="ollama")
+    with pytest.raises(GenerationError):
+        OpenAICompatibleClient.from_env(provider="openrouter")
+
+
+def test_client_from_env_free_provider_presets(monkeypatch) -> None:
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test")
+    gemini = OpenAICompatibleClient.from_env(provider="gemini")
+    assert gemini.api_key == "gemini-test"
+    assert gemini.model == "gemini-flash-lite-latest"
+    assert (
+        gemini.base_url
+        == "https://generativelanguage.googleapis.com/v1beta/openai"
+    )
+
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setenv("GOOGLE_API_KEY", "google-test")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom")
+    google = OpenAICompatibleClient.from_env(provider="gemini")
+    assert google.api_key == "google-test"
+    assert google.model == "gemini-custom"
+
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.setenv("GROQ_MODEL", "groq-model")
+    groq = OpenAICompatibleClient.from_env(provider="groq")
+    assert (groq.api_key, groq.model) == ("groq-test", "groq-model")
+    assert groq.base_url == "https://api.groq.com/openai/v1"
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-test")
+    openrouter = OpenAICompatibleClient.from_env(
+        provider="openrouter",
+        model="vendor/model:free",
+        base_url="https://example.test/v1/",
+    )
+    assert openrouter.api_key == "openrouter-test"
+    assert openrouter.model == "vendor/model:free"
+    assert openrouter.base_url == "https://example.test/v1"
+
+    monkeypatch.setenv("OLLAMA_MODEL", "local-model")
+    ollama = OpenAICompatibleClient.from_env(provider="ollama")
+    assert ollama.api_key is None
+    assert ollama.model == "local-model"
+    assert ollama.base_url == "http://127.0.0.1:11434/v1"
+
+
+def test_client_from_env_arena_overrides_win(monkeypatch) -> None:
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("ARENA_API_KEY", "global-key")
+    monkeypatch.setenv("ARENA_MODEL", "global-model")
+    monkeypatch.setenv("ARENA_BASE_URL", "https://proxy.test/v1")
+    monkeypatch.setenv("GEMINI_API_KEY", "provider-key")
+    monkeypatch.setenv("GEMINI_MODEL", "provider-model")
+    client = OpenAICompatibleClient.from_env(provider="gemini")
+    assert client.api_key == "global-key"
+    assert client.model == "global-model"
+    assert client.base_url == "https://proxy.test/v1"
+    assert client.api_key != "provider-key"
+    assert client.model != "provider-model"
+
+
+def test_client_from_env_rejects_unknown_provider(monkeypatch) -> None:
+    _clear_provider_env(monkeypatch)
+    with pytest.raises(GenerationError):
+        OpenAICompatibleClient.from_env(provider="not-a-provider")
+
+
+def test_client_from_env_request_timeout(monkeypatch) -> None:
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test")
+    default = OpenAICompatibleClient.from_env(provider="gemini")
+    assert default.timeout == 180.0
+
+    monkeypatch.setenv("ARENA_REQUEST_TIMEOUT", "240")
+    custom = OpenAICompatibleClient.from_env(provider="gemini")
+    assert custom.timeout == 240.0
+
+    for bad in ("0", "-5", "nope", "inf", "nan"):
+        monkeypatch.setenv("ARENA_REQUEST_TIMEOUT", bad)
+        with pytest.raises(GenerationError):
+            OpenAICompatibleClient.from_env(provider="gemini")
 
 
 def test_client_request_and_response(monkeypatch) -> None:
@@ -205,6 +310,7 @@ def test_client_request_and_response(monkeypatch) -> None:
         captured["url"] = request.full_url
         captured["body"] = json.loads(request.data)
         captured["timeout"] = timeout
+        captured["headers"] = dict(request.header_items())
         return Response()
 
     monkeypatch.setattr(generate_module.urllib.request, "urlopen", fake_urlopen)
@@ -215,6 +321,86 @@ def test_client_request_and_response(monkeypatch) -> None:
     assert captured["url"] == "http://localhost:1234/v1/chat/completions"
     assert captured["body"]["model"] == "model-x"
     assert captured["body"]["messages"][0]["content"] == "hi"
+    assert captured["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_keyless_client_omits_authorization_header(monkeypatch) -> None:
+    captured: dict = {}
+
+    class Response:
+        def read(self, _size: int) -> bytes:
+            return json.dumps(
+                {"choices": [{"message": {"content": "local policy"}}]}
+            ).encode("utf-8")
+
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *exc_info) -> None:
+            return None
+
+    def fake_urlopen(request, timeout):
+        captured["headers"] = dict(request.header_items())
+        captured["url"] = request.full_url
+        return Response()
+
+    monkeypatch.setattr(generate_module.urllib.request, "urlopen", fake_urlopen)
+    client = OpenAICompatibleClient(
+        "local-model", base_url="http://localhost:11434/v1"
+    )
+    assert client.api_key is None
+    assert client.generate([{"role": "user", "content": "hi"}]) == "local policy"
+    assert "Authorization" not in captured["headers"]
+    assert captured["url"] == "http://localhost:11434/v1/chat/completions"
+
+
+def test_client_retries_transient_http_errors(monkeypatch) -> None:
+    class Response:
+        def read(self, _size: int) -> bytes:
+            return json.dumps(
+                {"choices": [{"message": {"content": "retried policy"}}]}
+            ).encode("utf-8")
+
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *exc_info) -> None:
+            return None
+
+    calls = {"count": 0}
+
+    def flaky_urlopen(request, timeout):
+        calls["count"] += 1
+        if calls["count"] < 3:
+            raise HTTPError(request.full_url, 503, "busy", {}, None)
+        return Response()
+
+    monkeypatch.setattr(generate_module.urllib.request, "urlopen", flaky_urlopen)
+    client = OpenAICompatibleClient(
+        "model-x", "secret", max_retries=2, retry_backoff=0.0
+    )
+    assert client.generate([{"role": "user", "content": "hi"}]) == "retried policy"
+    assert calls["count"] == 3
+
+    calls["count"] = 0
+
+    def busy_urlopen(request, timeout):
+        calls["count"] += 1
+        raise HTTPError(request.full_url, 400, "bad request", {}, None)
+
+    monkeypatch.setattr(generate_module.urllib.request, "urlopen", busy_urlopen)
+    with pytest.raises(GenerationError, match="HTTP 400"):
+        client.generate([{"role": "user", "content": "hi"}])
+    assert calls["count"] == 1
+
+    calls["count"] = 0
+    monkeypatch.setattr(generate_module.urllib.request, "urlopen", flaky_urlopen)
+    one_try = OpenAICompatibleClient(
+        "model-x", "secret", max_retries=0, retry_backoff=0.0
+    )
+    with pytest.raises(GenerationError, match="HTTP 503"):
+        one_try.generate([{"role": "user", "content": "hi"}])
+    assert calls["count"] == 1
 
 
 def test_client_rejects_malformed_response(monkeypatch) -> None:

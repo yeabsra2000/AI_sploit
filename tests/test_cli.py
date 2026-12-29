@@ -525,6 +525,57 @@ def test_generate_from_file_installs_and_smokes(capsys, tmp_path: Path) -> None:
     assert (out_dir / "demo_bot.py").exists()
 
 
+def test_generate_cli_passes_provider_preset(
+    monkeypatch: pytest.MonkeyPatch, capsys, tmp_path: Path
+) -> None:
+    captured: dict = {}
+
+    class FakeClient:
+        model = "fake-gemini"
+
+        def generate(self, messages):
+            return f"```python\n{VALID_SOURCE}```"
+
+    def fake_from_env(*, provider="openai", model=None, base_url=None):
+        captured.update(provider=provider, model=model, base_url=base_url)
+        return FakeClient()
+
+    monkeypatch.setattr(
+        "arena.cli.OpenAICompatibleClient.from_env",
+        staticmethod(fake_from_env),
+    )
+    out_dir = tmp_path / "contenders"
+    code = main(
+        [
+            "generate",
+            "gemini_bot",
+            "--provider",
+            "gemini",
+            "--strategy",
+            "gather safely",
+            "--model",
+            "gemini-test-model",
+            "--base-url",
+            "https://gemini.test/v1",
+            "--out-dir",
+            str(out_dir),
+            "--opponent",
+            str(WAIT),
+            "--max-ticks",
+            "1",
+        ]
+    )
+
+    assert code == 0
+    assert captured == {
+        "provider": "gemini",
+        "model": "gemini-test-model",
+        "base_url": "https://gemini.test/v1",
+    }
+    assert (out_dir / "gemini_bot.py").is_file()
+    assert "wrote" in capsys.readouterr().out
+
+
 def test_generate_rejects_invalid_policy(capsys, tmp_path: Path) -> None:
     source = tmp_path / "policy.py"
     source.write_text(INVALID_SOURCE, encoding="utf-8")

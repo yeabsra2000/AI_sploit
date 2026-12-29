@@ -65,6 +65,7 @@ from .tournament_spectate import (
 from .generate import (
     DEFAULT_OPPONENT,
     DEFAULT_OUT_DIR,
+    PROVIDER_NAMES,
     GenerationError,
     OpenAICompatibleClient,
     build_prompt,
@@ -922,6 +923,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     client = None
     if args.provider is not None:
         client = OpenAICompatibleClient.from_env(
+            provider=args.provider,
             model=args.model,
             base_url=args.base_url,
         )
@@ -1286,8 +1288,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     generate.add_argument(
         "--provider",
-        choices=["openai"],
-        help="call an OpenAI-compatible chat completions endpoint",
+        choices=list(PROVIDER_NAMES),
+        help=(
+            "call a built-in OpenAI-compatible provider preset "
+            "(openai, gemini, groq, openrouter, or local ollama)"
+        ),
     )
     generate.add_argument("--model", help="model id for --provider")
     generate.add_argument("--base-url", help="override the provider base URL")
