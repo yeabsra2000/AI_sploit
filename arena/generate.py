@@ -40,6 +40,7 @@ DEFAULT_REQUEST_TIMEOUT = 180.0
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_RETRY_BACKOFF = 1.0
 RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+USER_AGENT = "ai-sploit/0.1"
 
 
 @dataclass(frozen=True)
@@ -362,7 +363,10 @@ class OpenAICompatibleClient:
 
     def generate(self, messages: Sequence[dict]) -> str:
         body = json.dumps(self.payload(messages)).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        }
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(

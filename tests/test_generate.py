@@ -84,6 +84,7 @@ def test_build_prompt_includes_contract_and_strategy() -> None:
     assert "Contender name: demo" in prompt
     assert "rush the nearest resource" in prompt
     assert "Observation and metadata contract" in prompt
+    assert "Do not import `typing`" in prompt
     assert "```python" in prompt
 
 
@@ -321,7 +322,9 @@ def test_client_request_and_response(monkeypatch) -> None:
     assert captured["url"] == "http://localhost:1234/v1/chat/completions"
     assert captured["body"]["model"] == "model-x"
     assert captured["body"]["messages"][0]["content"] == "hi"
-    assert captured["headers"]["Authorization"] == "Bearer secret"
+    headers = {k.lower(): v for k, v in captured["headers"].items()}
+    assert headers["authorization"] == "Bearer secret"
+    assert headers["user-agent"] == "ai-sploit/0.1"
 
 
 def test_keyless_client_omits_authorization_header(monkeypatch) -> None:
@@ -350,7 +353,9 @@ def test_keyless_client_omits_authorization_header(monkeypatch) -> None:
     )
     assert client.api_key is None
     assert client.generate([{"role": "user", "content": "hi"}]) == "local policy"
-    assert "Authorization" not in captured["headers"]
+    headers = {k.lower(): v for k, v in captured["headers"].items()}
+    assert "authorization" not in headers
+    assert headers["user-agent"] == "ai-sploit/0.1"
     assert captured["url"] == "http://localhost:11434/v1/chat/completions"
 
 
